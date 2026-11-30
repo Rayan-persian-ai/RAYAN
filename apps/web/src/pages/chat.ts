@@ -28,11 +28,53 @@ interface Conv {
   title: string;
   share_id: string | null;
   updated_at: number;
+  pinned_at?: number | null;
+  project_id?: string | null;
+}
+interface ModelOpt {
+  id: string;
+  label: string;
+  desc: string;
+  vision: boolean;
+}
+interface ProjectOpt {
+  id: string;
+  name: string;
+  instructions: string;
+}
+interface Att {
+  id: string;
+  kind: "text" | "image";
+  name: string;
+}
+
+const MAX_ATTACH = 4;
+const TEXT_EXT = /\.(txt|md|markdown|csv|tsv|json|xml|html?|css|js|jsx|ts|tsx|py|java|c|cpp|h|cs|go|rs|php|rb|sql|sh|yaml|yml|toml|ini|log|srt)$/i;
+
+/** Shrinks an image in the browser until its JPEG is small enough for the server (≤ ~400 KB). */
+async function downscaleImage(file: File): Promise<{ data: string; mime: "image/jpeg" }> {
+  const bmp = await createImageBitmap(file);
+  let max = 1280;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    const cv = document.createElement("canvas");
+    cv.width = Math.max(1, Math.round(bmp.width * k));
+    cv.height = Math.max(1, Math.round(bmp.height * k));
+    const g = cv.getContext("2d")!;
+    g.fillStyle = "#fff";
+    g.fillRect(0, 0, cv.width, cv.height);
+    g.drawImage(bmp, 0, 0, cv.width, cv.height);
+    const url = cv.toDataURL("image/jpeg", attempt < 3 ? 0.82 : 0.65);
+    const data = url.slice(url.indexOf(",") + 1);
+    if (Math.floor((data.length * 3) / 4) <= 380_000) return { data, mime: "image/jpeg" };
+    max = Math.round(max * 0.75);
+  }
+  throw new Error("تصویر خیلی بزرگ است؛ تصویر کوچک‌تری انتخاب کنید.");
 }
 
 const LS = "rayan.chat.settings.v1";
-const S: { search: boolean; deep: boolean; image: boolean; size: string; engine: "server" | "local"; side: boolean } = Object.assign(
-  { search: true, deep: false, image: false, size: "square", engine: "server", side: true },
+const S: { search: boolean; deep: boolean; image: boolean; size: string; engine: "server" | "local"; side: boolean; model: string; project: string } = Object.assign(
+  { search: true, deep: false, image: false, size: "square", engine: "server", side: true, model: "auto", project: "" },
   JSON.parse(localStorage.getItem(LS) ?? "{}"),
 );
 const saveS = () => localStorage.setItem(LS, JSON.stringify(S));
@@ -91,6 +133,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
   };
   const histSearch = h("input", { type: "search", placeholder: "جست‌وجو در گفت‌وگوها…", "aria-label": "جست‌وجو در گفت‌وگوها" });
   const histList = h("nav", { class: "hist", "aria-label": "گفت‌وگوها" });
+  const projSel = h("select", { "aria-label": "پروژه", class: "small-select proj-sel", hidden: true, title: "گفت‌وگوهای یک پروژه را ببینید؛ گفت‌وگوی تازه در آن پروژه ساخته می‌شود" }, h("option", { value: "" }, "همهٔ گفت‌وگوها"));
   const newBtn = h("button", { type: "button", class: "btn btn-primary btn-block", title: "Ctrl+Shift+O" }, "＋ گفت‌وگوی جدید");
   const imgSideBtn = h("button", { type: "button", class: "btn btn-ghost btn-block" }, "🎨 ساخت تصویر");
   const clearAll = h("button", { type: "button", class: "btn btn-ghost btn-small btn-danger" }, "پاک کردن همه");
@@ -104,6 +147,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
     sideClose,
     newBtn,
     imgSideBtn,
+    projSel,
     histSearch,
     histList,
     h("div", { class: "side-foot" }, supBtn, keysBtn, h("a", { class: "btn btn-ghost btn-small", href: "#/settings" }, "تنظیمات"), clearAll),
@@ -162,6 +206,10 @@ export async function renderChat(main: HTMLElement, me: Me) {
     h("option", { value: "server" }, "☁️ رایان (سرور)"),
     h("option", { value: "local" }, "📴 آفلاین در مرورگر"),
   );
+  const modelSel = h("select", { "aria-label": "مدل", class: "small-select", title: "انتخاب مدل" }, h("option", { value: "auto" }, "رایان"));
+  const fileInput = h("input", { type: "file", multiple: true, hidden: true, accept: "image/png,image/jpeg,image/webp,text/*,.md,.csv,.json,.js,.ts,.py,.html,.css,.sql,.yaml,.yml,.log,.srt" });
+  const attachBtn = h("button", { type: "button", class: "icon-btn", "aria-label": "پیوست فایل یا تصویر", title: "پیوست فایل متنی یا تصویر" }, "📎");
+  const attachRow = h("div", { class: "attach-row", hidden: true });
   const emojiBtn = h("button", { type: "button", class: "icon-btn", "aria-label": "شکلک", title: "شکلک" }, "😊");
   const emojiPanel = h("div", { class: "emoji-panel", hidden: true });
   for (const e of EMOJI) emojiPanel.append(h("button", { type: "button" }, e));
@@ -171,8 +219,10 @@ export async function renderChat(main: HTMLElement, me: Me) {
     "form",
     { class: "composer" },
     emojiPanel,
+    attachRow,
     input,
-    h("div", { class: "composer-bar" }, h("div", { class: "row" }, tSearch, tDeep, tImage, imgSize, engineSel), h("div", { class: "row" }, emojiBtn, micBtn, send, stop)),
+    fileInput,
+    h("div", { class: "composer-bar" }, h("div", { class: "row" }, tSearch, tDeep, tImage, imgSize, engineSel, modelSel), h("div", { class: "row" }, attachBtn, emojiBtn, micBtn, send, stop)),
   );
   const disclaimer = h("p", { class: "disclaimer muted" }, "رایان ممکن است اشتباه کند؛ اطلاعات مهم را بررسی کنید.", " ", usage);
   const pane = h("section", { class: "pane" }, top, scroll, status, form, disclaimer);
@@ -189,6 +239,8 @@ export async function renderChat(main: HTMLElement, me: Me) {
     tDeep.hidden = S.image;
     imgSize.hidden = !S.image;
     engineSel.hidden = S.image || !localReady;
+    modelSel.hidden = S.image || (S.engine === "local" && localReady);
+    attachBtn.hidden = S.image;
     input.placeholder = S.image ? "تصویری که می‌خواهید را توصیف کنید (فارسی یا انگلیسی)…" : "پیام خود را بنویسید…";
   };
   const setImageMode = (v: boolean) => {
@@ -302,6 +354,101 @@ export async function renderChat(main: HTMLElement, me: Me) {
     grow();
   };
 
+  // ---------- model picker, projects, attachments ----------
+  let models: ModelOpt[] = [];
+  let projects: ProjectOpt[] = [];
+  let atts: Att[] = [];
+  const modelId = () => (models.some((m) => m.id === S.model) ? S.model : "auto");
+  modelSel.onchange = () => {
+    S.model = modelSel.value;
+    saveS();
+    const m = models.find((x) => x.id === S.model);
+    modelSel.title = m?.desc ?? "انتخاب مدل";
+    if (atts.some((a) => a.kind === "image") && m && !m.vision) setStatus("این مدل تصویر را نمی‌فهمد؛ برای پیوست تصویر «رایان» یا یک مدل با فهم تصویر را انتخاب کنید.", true);
+  };
+  async function loadModels() {
+    try {
+      models = (await api<{ models: ModelOpt[] }>("GET", "/models")).models;
+      modelSel.replaceChildren(...models.map((m) => h("option", { value: m.id, title: m.desc }, m.label + (m.vision ? " 👁" : ""))));
+      modelSel.value = modelId();
+      modelSel.title = models.find((x) => x.id === modelSel.value)?.desc ?? "انتخاب مدل";
+    } catch {
+      /* picker keeps the default «رایان» */
+    }
+  }
+  async function loadProjects() {
+    try {
+      projects = (await api<{ projects: ProjectOpt[] }>("GET", "/projects")).projects;
+    } catch {
+      projects = [];
+    }
+    projSel.replaceChildren(h("option", { value: "" }, "همهٔ گفت‌وگوها"), ...projects.map((p) => h("option", { value: p.id }, "📁 " + p.name)));
+    if (!projects.some((p) => p.id === S.project)) S.project = "";
+    projSel.value = S.project;
+    projSel.hidden = !projects.length;
+  }
+  projSel.onchange = () => {
+    S.project = projSel.value;
+    saveS();
+    renderHist();
+  };
+  function paintAtts() {
+    attachRow.hidden = !atts.length;
+    attachRow.replaceChildren(
+      ...atts.map((a) => {
+        const x = h("button", { type: "button", class: "icon-btn", "aria-label": "حذف پیوست " + a.name, title: "حذف پیوست" }, "✕");
+        x.onclick = () => {
+          atts = atts.filter((y) => y.id !== a.id);
+          void api("DELETE", `/attachments/${a.id}`).catch(() => {});
+          paintAtts();
+        };
+        return h("span", { class: "attach-chip" }, a.kind === "image" ? "🖼️ " : "📄 ", h("span", { class: "attach-name", dir: "auto" }, a.name), x);
+      }),
+    );
+  }
+  async function addFiles(files: File[]) {
+    for (const f of files) {
+      if (atts.length >= MAX_ATTACH) {
+        setStatus(`حداکثر ${num(MAX_ATTACH)} پیوست در هر پیام مجاز است.`, true);
+        break;
+      }
+      try {
+        setStatus(`در حال آماده‌سازی «${f.name}»…`);
+        let body: Record<string, unknown>;
+        if (/^image\/(png|jpe?g|webp)$/.test(f.type)) {
+          const img = await downscaleImage(f);
+          body = { kind: "image", name: f.name, mime: img.mime, data: img.data };
+        } else if (f.type.startsWith("text/") || TEXT_EXT.test(f.name) || f.type === "application/json") {
+          if (f.size > 400_000) throw new Error("فایل متنی بزرگ است (حداکثر حدود ۴۰۰ کیلوبایت).");
+          const text = (await f.text()).slice(0, 120_000);
+          if (!text.trim()) throw new Error("فایل خالی است.");
+          body = { kind: "text", name: f.name, mime: f.type || "text/plain", text };
+        } else throw new Error("فقط فایل متنی/کد و تصویر (PNG، JPG، WebP) پشتیبانی می‌شود.");
+        const r = await api<{ attachment: Att }>("POST", "/attachments", body);
+        atts.push({ id: r.attachment.id, kind: r.attachment.kind, name: f.name });
+        paintAtts();
+        setStatus("");
+        const m = models.find((x) => x.id === modelId());
+        if (r.attachment.kind === "image" && m && !m.vision) setStatus("مدل انتخاب‌شده تصویر را نمی‌فهمد؛ «رایان» را انتخاب کنید.", true);
+      } catch (e) {
+        setStatus(`«${f.name}»: ${errorMessage(e)}`, true);
+      }
+    }
+  }
+  attachBtn.onclick = () => fileInput.click();
+  fileInput.onchange = () => {
+    const fs = [...(fileInput.files ?? [])];
+    fileInput.value = "";
+    void addFiles(fs);
+  };
+  input.addEventListener("paste", (ev) => {
+    const fs = [...(ev.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+    if (fs.length) {
+      ev.preventDefault();
+      void addFiles(fs);
+    }
+  });
+
   // ---------- history ----------
   async function loadConvs() {
     try {
@@ -314,18 +461,37 @@ export async function renderChat(main: HTMLElement, me: Me) {
   }
   function renderHist() {
     histList.replaceChildren();
-    if (!convs.length) histList.append(h("p", { class: "muted small" }, filter ? "نتیجه‌ای پیدا نشد." : "هنوز گفت‌وگویی ندارید."));
-    for (const c of convs) {
+    const shown = S.project ? convs.filter((c) => c.project_id === S.project) : convs;
+    if (!shown.length) histList.append(h("p", { class: "muted small" }, filter ? "نتیجه‌ای پیدا نشد." : "هنوز گفت‌وگویی ندارید."));
+    let sawPinned = false;
+    for (const c of shown) {
+      if (c.pinned_at && !sawPinned) {
+        sawPinned = true;
+        histList.append(h("p", { class: "hist-sep muted small" }, "📌 سنجاق‌شده"));
+      } else if (!c.pinned_at && sawPinned) {
+        sawPinned = false;
+        histList.append(h("p", { class: "hist-sep muted small" }, "گفت‌وگوهای دیگر"));
+      }
       const label = h("span", { class: "hist-title" }, c.title);
+      const pin = h("button", { type: "button", class: "icon-btn" + (c.pinned_at ? " on" : ""), title: c.pinned_at ? "برداشتن سنجاق" : "سنجاق کردن", "aria-label": c.pinned_at ? "برداشتن سنجاق" : "سنجاق کردن", "aria-pressed": String(!!c.pinned_at) }, "📌");
       const rn = h("button", { type: "button", class: "icon-btn", title: "تغییر نام", "aria-label": "تغییر نام" }, "✎");
       const del = h("button", { type: "button", class: "icon-btn", title: "حذف", "aria-label": "حذف" }, "🗑");
-      const item = h("div", { class: "hist-item" + (c.id === currentId ? " active" : ""), role: "button", tabindex: 0 }, label, rn, del);
+      const item = h("div", { class: "hist-item" + (c.id === currentId ? " active" : ""), role: "button", tabindex: 0 }, label, pin, rn, del);
       item.onclick = () => {
         if (!busy) void openChat(c.id);
         if (isMobile()) shell.classList.add("side-closed");
       };
       item.onkeydown = (e) => {
         if (e.key === "Enter" && e.target === item) item.click();
+      };
+      pin.onclick = async (e) => {
+        e.stopPropagation();
+        try {
+          await api("PATCH", `/conversations/${c.id}`, { pinned: !c.pinned_at });
+          await loadConvs();
+        } catch (er) {
+          setStatus(errorMessage(er), true);
+        }
       };
       rn.onclick = (e) => {
         e.stopPropagation();
@@ -408,6 +574,8 @@ export async function renderChat(main: HTMLElement, me: Me) {
   function userEl(m: Msg) {
     const bubble = h("div", { class: "bubble", dir: "auto" }, m.content);
     const el = h("div", { class: "msg user" }, bubble);
+    const ma = (m.meta?.attachments ?? []) as Att[];
+    if (ma.length) bubble.append(h("div", { class: "attach-row in-msg" }, ...ma.map((a) => h("span", { class: "attach-chip" }, (a.kind === "image" ? "🖼️ " : "📄 ") + a.name))));
     if (m.id && !m.id.startsWith("tmp-") && !m.meta?.image_request) {
       const edit = h("button", { type: "button", class: "icon-btn edit-btn", title: "ویرایش پیام", "aria-label": "ویرایش پیام" }, "✎");
       edit.onclick = () => {
@@ -749,7 +917,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
   // ---------- asking ----------
   async function ensureConv(firstText: string): Promise<string> {
     if (currentId) return currentId;
-    const r = await api<{ conversation: Conv }>("POST", "/conversations", { title: firstText.slice(0, 60) });
+    const r = await api<{ conversation: Conv }>("POST", "/conversations", { title: firstText.slice(0, 60), ...(S.project ? { project_id: S.project } : {}) });
     convs.unshift(r.conversation);
     currentId = r.conversation.id;
     history.replaceState(null, "", `#/chat/${currentId}`);
@@ -762,7 +930,8 @@ export async function renderChat(main: HTMLElement, me: Me) {
     setStatus("");
     setBusy(true);
     abort = new AbortController();
-    const um: Msg = { id: "tmp-u", role: "user", content: q, meta: S.image ? { image_request: true } : null, rating: null };
+    const sendAtts = S.image || S.engine === "local" && localReady ? [] : atts;
+    const um: Msg = { id: "tmp-u", role: "user", content: q, meta: S.image ? { image_request: true } : sendAtts.length ? { attachments: sendAtts } : null, rating: null };
     msgs.push(um);
     // the previous last answer loses its regenerate button
     paintAll();
@@ -775,7 +944,11 @@ export async function renderChat(main: HTMLElement, me: Me) {
       const id = await ensureConv(q);
       if (S.image) await askImage(id, q, bm, el);
       else if (S.engine === "local" && localReady) await askLocal(id, bm, el, true);
-      else await askServer(id, `/conversations/${id}/messages`, { content: q, search: S.search, deep: S.deep }, bm, el);
+      else await askServer(id, `/conversations/${id}/messages`, { content: q, search: S.search, deep: S.deep, model: modelId(), attachment_ids: sendAtts.map((a) => a.id) }, bm, el);
+      if (sendAtts.length) {
+        atts = atts.filter((a) => !sendAtts.includes(a));
+        paintAtts();
+      }
     } catch (e) {
       if (!abort.signal.aborted) {
         bm.content = "⚠️ " + errorMessage(e);
@@ -892,7 +1065,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
     const el = botEl(bm, { live: true });
     thread.append(el);
     try {
-      await askServer(currentId, `/conversations/${currentId}/regenerate`, { search: S.search, deep: S.deep }, bm, el);
+      await askServer(currentId, `/conversations/${currentId}/regenerate`, { search: S.search, deep: S.deep, model: modelId() }, bm, el);
     } catch (e) {
       bm.content = "⚠️ " + errorMessage(e);
       bm.meta = { error: true };
@@ -931,6 +1104,8 @@ export async function renderChat(main: HTMLElement, me: Me) {
 
   // ---------- start ----------
   refreshToggles();
+  void loadModels().then(refreshToggles);
+  void loadProjects().then(renderHist);
   if (local.supported()) {
     void local.cacheStatus().then((s) => {
       localReady = s.cached;

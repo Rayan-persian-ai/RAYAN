@@ -2,7 +2,7 @@
 import type { Me } from "../api";
 import { api, applyTheme, setTheme, type Prefs } from "../api";
 import * as local from "../local-llm";
-import { alertBox, date, errorMessage, h, num } from "../ui";
+import { alertBox, date, errorMessage, h, num, withBusy } from "../ui";
 import { makeZip } from "../zip";
 import { chatToMarkdown, saveBlob } from "./chat";
 
@@ -195,6 +195,124 @@ export async function renderSettings(main: HTMLElement, me: Me) {
   }
   const data = h("section", { class: "card stack" }, h("h2", {}, "مصرف و داده‌های من"), h("p", { class: "muted" }, me.user.email), stats, h("div", { class: "row" }, exp, delAll), dataOut);
 
-  out.append(persona, theme, offline, data);
+  out.append(persona, memorySection(), projectsSection(), theme, offline, data);
   applyTheme();
+}
+
+
+// ---------- memory (what RAYAN remembers about the user; view / add / edit / delete) ----------
+function memorySection(): HTMLElement {
+  const list = h("div", { class: "stack" });
+  const out = h("div");
+  const input = h("textarea", { rows: 2, maxlength: 300, placeholder: "مثلاً: من برنامه‌نویس هستم و پاسخ‌های کوتاه می‌خواهم" });
+  const add = h("button", { type: "button", class: "btn btn-primary" }, "افزودن به حافظه");
+  const wipe = h("button", { type: "button", class: "btn btn-danger btn-small" }, "پاک کردن کل حافظه");
+  type Mem = { id: string; content: string; updated_at: number };
+  const paint = (ms: Mem[]) => {
+    wipe.hidden = !ms.length;
+    list.replaceChildren(...(ms.length ? [] : [h("p", { class: "muted" }, "حافظه خالی است.")]));
+    for (const m of ms) {
+      const text = h("textarea", { rows: 2, maxlength: 300, "aria-label": "متن حافظه" });
+      text.value = m.content;
+      const save = h("button", { type: "button", class: "btn btn-small" }, "ذخیره");
+      const del = h("button", { type: "button", class: "btn btn-ghost btn-small btn-danger" }, "حذف");
+      save.onclick = () =>
+        withBusy(save, out, async () => {
+          if (!text.value.trim()) throw new Error("متن حافظه خالی است.");
+          await api("PATCH", `/memories/${m.id}`, { content: text.value.trim() });
+          out.replaceChildren(alertBox("ذخیره شد.", "ok"));
+        });
+      del.onclick = () =>
+        withBusy(del, out, async () => {
+          await api("DELETE", `/memories/${m.id}`);
+          await load();
+        });
+      list.append(h("div", { class: "card-row stack" }, text, h("div", { class: "row" }, save, del)));
+    }
+  };
+  const load = async () => {
+    try {
+      paint((await api<{ memories: Mem[] }>("GET", "/memories")).memories);
+    } catch (e) {
+      out.replaceChildren(alertBox(errorMessage(e)));
+    }
+  };
+  add.onclick = () =>
+    withBusy(add, out, async () => {
+      if (!input.value.trim()) throw new Error("چیزی بنویسید.");
+      await api("POST", "/memories", { content: input.value.trim() });
+      input.value = "";
+      await load();
+    });
+  wipe.onclick = async () => {
+    if (!confirm("کل حافظهٔ رایان درباره‌ی شما پاک شود؟")) return;
+    await api("DELETE", "/memories").catch((e) => out.replaceChildren(alertBox(errorMessage(e))));
+    await load();
+  };
+  void load();
+  return h(
+    "section",
+    { class: "card stack" },
+    h("h2", {}, "🧠 حافظه"),
+    h("p", { class: "muted" }, "چیزهایی که می‌خواهید رایان در همهٔ گفت‌وگوها دربارهٔ شما بداند. فقط همین‌جا و به دست خودتان اضافه، ویرایش یا حذف می‌شود."),
+    list,
+    input,
+    h("div", { class: "row" }, add, wipe),
+    out,
+  );
+}
+
+// ---------- projects (folders with their own instructions) ----------
+function projectsSection(): HTMLElement {
+  const list = h("div", { class: "stack" });
+  const out = h("div");
+  const name = h("input", { maxlength: 60, placeholder: "نام پروژه، مثلاً: پایان‌نامه" });
+  const ins = h("textarea", { rows: 3, maxlength: 2000, placeholder: "دستور اختصاصی پروژه (اختیاری) — در همهٔ گفت‌وگوهای این پروژه اعمال می‌شود" });
+  const add = h("button", { type: "button", class: "btn btn-primary" }, "ساخت پروژه");
+  type Proj = { id: string; name: string; instructions: string; conversations: number };
+  const load = async () => {
+    try {
+      const ps = (await api<{ projects: Proj[] }>("GET", "/projects")).projects;
+      list.replaceChildren(...(ps.length ? [] : [h("p", { class: "muted" }, "هنوز پروژه‌ای ندارید.")]));
+      for (const p of ps) {
+        const n = h("input", { maxlength: 60, value: p.name, "aria-label": "نام پروژه" });
+        const t = h("textarea", { rows: 3, maxlength: 2000, "aria-label": "دستور پروژه" });
+        t.value = p.instructions;
+        const save = h("button", { type: "button", class: "btn btn-small" }, "ذخیره");
+        const del = h("button", { type: "button", class: "btn btn-ghost btn-small btn-danger" }, "حذف پروژه");
+        save.onclick = () =>
+          withBusy(save, out, async () => {
+            await api("PATCH", `/projects/${p.id}`, { name: n.value.trim() || p.name, instructions: t.value });
+            out.replaceChildren(alertBox("ذخیره شد.", "ok"));
+          });
+        del.onclick = async () => {
+          if (!confirm(`پروژهٔ «${p.name}» حذف شود؟ گفت‌وگوهایش می‌مانند.`)) return;
+          await api("DELETE", `/projects/${p.id}`).catch((e) => out.replaceChildren(alertBox(errorMessage(e))));
+          await load();
+        };
+        list.append(h("div", { class: "card-row stack" }, h("p", { class: "muted small" }, `${num(p.conversations)} گفت‌وگو`), n, t, h("div", { class: "row" }, save, del)));
+      }
+    } catch (e) {
+      out.replaceChildren(alertBox(errorMessage(e)));
+    }
+  };
+  add.onclick = () =>
+    withBusy(add, out, async () => {
+      if (!name.value.trim()) throw new Error("نام پروژه را بنویسید.");
+      await api("POST", "/projects", { name: name.value.trim(), instructions: ins.value.trim() });
+      name.value = ins.value = "";
+      await load();
+    });
+  void load();
+  return h(
+    "section",
+    { class: "card stack" },
+    h("h2", {}, "📁 پروژه‌ها"),
+    h("p", { class: "muted" }, "گفت‌وگوها را در پروژه گروه‌بندی کنید و برای هر پروژه دستور اختصاصی بگذارید. در صفحهٔ گفت‌وگو، پروژه را از بالای فهرست انتخاب کنید؛ گفت‌وگوی تازه در همان پروژه ساخته می‌شود."),
+    list,
+    name,
+    ins,
+    h("div", { class: "row" }, add),
+    out,
+  );
 }
