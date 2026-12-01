@@ -1,4 +1,5 @@
 import { api, can, type Me } from "../api";
+import { agentBotsTab } from "./agent-bots";
 import { alertBox, date, errorMessage, h, num, statusFa, withBusy } from "../ui";
 
 type Tab = { id: string; label: string; visible: boolean; render: (el: HTMLElement) => Promise<void> };
@@ -10,6 +11,7 @@ export async function renderAdmin(main: HTMLElement, me: Me, params = new URLSea
   const all: Tab[] = [
     { id: "users", label: "کاربران", visible: can(me, "users:read"), render: (el: HTMLElement) => usersTab(el, me) },
     { id: "agents", label: "عامل‌ها", visible: can(me, "agents:read"), render: (el: HTMLElement) => agentsTab(el, me) },
+    { id: "agentbots", label: "ایجنت‌های مدیریت‌شده", visible: can(me, "agents:manage"), render: (el: HTMLElement) => agentBotsTab(el, me) },
     { id: "tasks", label: "وظایف", visible: can(me, "tasks:read:all"), render: (el: HTMLElement) => tasksTab(el, me) },
     { id: "audit", label: "گزارش ممیزی", visible: can(me, "audit:read"), render: auditTab },
     { id: "usage", label: "مصرف و زمان‌بند", visible: can(me, "usage:read"), render: (el: HTMLElement) => usageTab(el, me) },

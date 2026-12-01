@@ -88,3 +88,22 @@ describe("zip + docx", () => {
     expect(text).toContain("word/document.xml");
   });
 });
+
+describe("managed agents admin model", () => {
+  it("builds run input, drops empty fields and names the first missing required one", async () => {
+    const m = await import("../src/pages/agent-bots-model");
+    expect(m.buildRunInput("email.send", { to: " a@b.com ", instruction: "  " })).toEqual({ input: { to: "a@b.com" }, missing: "دستور نوشتن ایمیل" });
+    expect(m.buildRunInput("summarize", { text: "متن" })).toEqual({ input: { text: "متن" }, missing: null });
+    expect(m.buildRunInput("content.write", { topic: "x", kind: "post", tone: "" })).toEqual({ input: { topic: "x", kind: "post" }, missing: null });
+    expect(m.buildRunInput("code.send", { to: "", purpose: "verify" }).missing).toBe("گیرنده (ایمیل)");
+  });
+  it("previews exactly the payload that will be sent and only lets the owner decide", async () => {
+    const m = await import("../src/pages/agent-bots-model");
+    expect(m.previewPayload("email.send", { to: "a@b.com", subject: "سلام", body: "متن کامل" }).map((r) => r.value)).toEqual(["a@b.com", "سلام", "متن کامل"]);
+    expect(m.previewPayload("code.send", { to: "a@b.com", purpose: "verify" }).some((r) => r.label === "کد" && !/\d{6}/.test(r.value))).toBe(true);
+    expect(m.canDecide(["admin"])).toBe(false);
+    expect(m.canDecide(["admin", "super_admin"])).toBe(true);
+    expect(m.errorFa("invalid_recipient")).toContain("معتبر نیست");
+    expect(m.errorFa(null)).toBe("");
+  });
+});
