@@ -12,7 +12,8 @@
   },
   "dependencies": {
     "@fontsource/vazirmatn": "^5.2.0",
-    "@rayan/shared": "*"
+    "@rayan/shared": "*",
+    "pdfjs-dist": "^6.5.438"
   },
   "devDependencies": {
     "vite": "^7.3.0",

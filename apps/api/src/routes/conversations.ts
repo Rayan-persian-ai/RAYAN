@@ -12,6 +12,7 @@
  *   POST   /api/conversations/:id/share        {enabled} → read-only link id
  *   PATCH  /api/messages/:id                   {rating} feedback (see messageRoutes)
  */
+import { smartTitle } from "../lib/title";
 import { Hono, type Context } from "hono";
 import {
   appendMessagesSchema,
@@ -43,7 +44,7 @@ export const conversationRoutes = new Hono<AppEnv>();
 export const messageRoutes = new Hono<AppEnv>();
 
 const uid = () => crypto.randomUUID();
-const titleOf = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 60) || "گفت‌وگوی تازه";
+const titleOf = (s: string) => smartTitle(s);
 
 interface ConvRow {
   id: string;

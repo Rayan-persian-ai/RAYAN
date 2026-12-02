@@ -11,6 +11,7 @@ import type { Me } from "../api";
 import { api, ApiError, apiStream } from "../api";
 import { markdownToDocx } from "../docx";
 import * as local from "../local-llm";
+import { extractPdfText, PDF_MAX_BYTES } from "../pdf-text";
 import { highlight, plainText, renderMarkdown, type CodeFile, type Question } from "../markdown";
 import { readSse } from "../sse";
 import { alertBox, errorMessage, h, num } from "../ui";
@@ -207,7 +208,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
     h("option", { value: "local" }, "📴 آفلاین در مرورگر"),
   );
   const modelSel = h("select", { "aria-label": "مدل", class: "small-select", title: "انتخاب مدل" }, h("option", { value: "auto" }, "رایان"));
-  const fileInput = h("input", { type: "file", multiple: true, hidden: true, accept: "image/png,image/jpeg,image/webp,text/*,.md,.csv,.json,.js,.ts,.py,.html,.css,.sql,.yaml,.yml,.log,.srt" });
+  const fileInput = h("input", { type: "file", multiple: true, hidden: true, accept: "image/png,image/jpeg,image/webp,application/pdf,.pdf,text/*,.md,.csv,.json,.js,.ts,.py,.html,.css,.sql,.yaml,.yml,.log,.srt" });
   const attachBtn = h("button", { type: "button", class: "icon-btn", "aria-label": "پیوست فایل یا تصویر", title: "پیوست فایل متنی یا تصویر" }, "📎");
   const attachRow = h("div", { class: "attach-row", hidden: true });
   const emojiBtn = h("button", { type: "button", class: "icon-btn", "aria-label": "شکلک", title: "شکلک" }, "😊");
@@ -418,12 +419,18 @@ export async function renderChat(main: HTMLElement, me: Me) {
         if (/^image\/(png|jpe?g|webp)$/.test(f.type)) {
           const img = await downscaleImage(f);
           body = { kind: "image", name: f.name, mime: img.mime, data: img.data };
+        } else if (f.type === "application/pdf" || /\.pdf$/i.test(f.name)) {
+          if (f.size > PDF_MAX_BYTES) throw new Error("فایل PDF بزرگ است (حداکثر حدود ۸ مگابایت).");
+          const pdf = await extractPdfText(await f.arrayBuffer());
+          if (!pdf.text.trim()) throw new Error("متنی در این PDF پیدا نشد (احتمالاً اسکن/تصویری است).");
+          if (pdf.truncated) setStatus(`فقط بخش اول «${f.name}» خوانده شد (حداکثر ۴۰ صفحه / ۱۲۰ هزار نویسه).`);
+          body = { kind: "text", name: f.name, mime: "application/pdf", text: pdf.text };
         } else if (f.type.startsWith("text/") || TEXT_EXT.test(f.name) || f.type === "application/json") {
           if (f.size > 400_000) throw new Error("فایل متنی بزرگ است (حداکثر حدود ۴۰۰ کیلوبایت).");
           const text = (await f.text()).slice(0, 120_000);
           if (!text.trim()) throw new Error("فایل خالی است.");
           body = { kind: "text", name: f.name, mime: f.type || "text/plain", text };
-        } else throw new Error("فقط فایل متنی/کد و تصویر (PNG، JPG، WebP) پشتیبانی می‌شود.");
+        } else throw new Error("فقط PDF، فایل متنی/کد و تصویر (PNG، JPG، WebP) پشتیبانی می‌شود.");
         const r = await api<{ attachment: Att }>("POST", "/attachments", body);
         atts.push({ id: r.attachment.id, kind: r.attachment.kind, name: f.name });
         paintAtts();
