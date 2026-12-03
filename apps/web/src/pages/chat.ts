@@ -7,6 +7,7 @@
  * 👍/👎 feedback, share links, Markdown export, keyboard shortcuts, support inbox, and the in-browser
  * offline model (wllama + Gemma 3 1B) as a manual engine or automatic fallback.
  */
+import { stepVersion, versionInfo } from "../versions";
 import type { Me } from "../api";
 import { api, ApiError, apiStream } from "../api";
 import { markdownToDocx } from "../docx";
@@ -702,6 +703,28 @@ export async function renderChat(main: HTMLElement, me: Me) {
       const z = h("button", { type: "button", class: "icon-btn", title: "دانلود همهٔ فایل‌ها (zip)" }, "🗜 zip");
       z.onclick = () => saveBlob(safeName(title.textContent ?? "") + ".zip", makeZip(files.map((f) => ({ name: f.name, data: f.code }))) as BlobPart, "application/zip");
       acts.append(z);
+    }
+    const vi = o.isLast && currentId && !m.id.startsWith("tmp-") ? versionInfo(m.meta) : null;
+    if (vi) {
+      const go = async (dir: -1 | 1) => {
+        const to = stepVersion(vi, dir);
+        if (to === null || busy) return;
+        try {
+          const r = await api<{ content: string; meta: Record<string, any> | null }>("POST", `/messages/${m.id}/version`, { index: to });
+          m.content = r.content;
+          m.meta = r.meta;
+          paintBot(el, m, o);
+        } catch (e) {
+          setStatus(errorMessage(e), true);
+        }
+      };
+      const prev = h("button", { type: "button", class: "icon-btn", title: "نسخهٔ قبلی پاسخ", "aria-label": "نسخهٔ قبلی پاسخ" }, "›");
+      const next = h("button", { type: "button", class: "icon-btn", title: "نسخهٔ بعدی پاسخ", "aria-label": "نسخهٔ بعدی پاسخ" }, "‹");
+      prev.disabled = vi.index === 0;
+      next.disabled = vi.index === vi.count - 1;
+      prev.onclick = () => void go(-1);
+      next.onclick = () => void go(1);
+      acts.append(prev, h("span", { class: "meta-tag", title: "نسخه‌های پاسخ" }, `${num(vi.index + 1)} / ${num(vi.count)}`), next);
     }
     if (o.isLast && currentId) {
       const rg = h("button", { type: "button", class: "icon-btn", title: "پاسخ دوباره", "aria-label": "پاسخ دوباره" }, "↻");

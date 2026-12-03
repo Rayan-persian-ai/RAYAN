@@ -190,6 +190,52 @@ describe("streaming answers (SSE)", () => {
     expect(msgs.map((m: any) => m.content)).toEqual(["شعر بگو", "نسخه 2"]);
   });
 
+  it("keeps regenerated answers as switchable versions; only the last answer can switch", async () => {
+    let n = 0;
+    const ai = recAi({ reply: (m) => (m.length ? `نسخه ${++n}` : "") });
+    const { c } = await registeredClient({ deps: makeDeps({ ai: ai.provider }), env: { AI_DAILY_LIMIT: "100" } });
+    const id = await newConv(c);
+    await sse(await c.request("POST", `/api/conversations/${id}/messages`, { content: "شعر بگو" }));
+    await sse(await c.request("POST", `/api/conversations/${id}/regenerate`, {}));
+    await sse(await c.request("POST", `/api/conversations/${id}/regenerate`, {}));
+    let msgs = (await c.json("GET", `/api/conversations/${id}`)).body.messages;
+    expect(msgs).toHaveLength(2); // the old answers never pile up as extra rows
+    const a = msgs[1];
+    expect(a.content).toBe("نسخه 3");
+    expect(a.meta.versions.map((v: any) => v.content)).toEqual(["نسخه 1", "نسخه 2", "نسخه 3"]);
+    expect(a.meta.version_index).toBe(2);
+
+    const sw = await c.json("POST", `/api/messages/${a.id}/version`, { index: 0 });
+    expect(sw.status).toBe(200);
+    expect(sw.body.content).toBe("نسخه 1");
+    msgs = (await c.json("GET", `/api/conversations/${id}`)).body.messages;
+    expect(msgs[1].content).toBe("نسخه 1");
+    expect(msgs[1].meta.version_index).toBe(0);
+    expect((await c.json("POST", `/api/messages/${a.id}/version`, { index: 7 })).status).toBe(400);
+
+    // the next question is answered with the selected version in context
+    await sse(await c.request("POST", `/api/conversations/${id}/messages`, { content: "ادامه بده" }));
+    const sent = ai.calls.at(-1)!.messages.map((m) => m.content).join("|");
+    expect(sent).toContain("نسخه 1");
+    expect(sent).not.toContain("نسخه 2");
+    // a version switch on an answer that is no longer the last one is refused
+    expect((await c.json("POST", `/api/messages/${a.id}/version`, { index: 1 })).status).toBe(409);
+  });
+
+  it("a regenerate that cannot start (daily cap) keeps the old answer", async () => {
+    const now = Date.UTC(2041, 5, 5, 12);
+    const { c } = await registeredClient({ deps: makeDeps({ ai: recAi().provider, now: () => now }) });
+    const id = await newConv(c);
+    await sse(await c.request("POST", `/api/conversations/${id}/messages`, { content: "یک" }));
+    await sse(await c.request("POST", `/api/conversations/${id}/messages`, { content: "دو" }));
+    await sse(await c.request("POST", `/api/conversations/${id}/messages`, { content: "سه" }));
+    const before = (await c.json("GET", `/api/conversations/${id}`)).body.messages;
+    const capped = await c.json("POST", `/api/conversations/${id}/regenerate`, {});
+    expect(capped.status).toBe(429);
+    const after = (await c.json("GET", `/api/conversations/${id}`)).body.messages;
+    expect(after.map((m: any) => m.id)).toEqual(before.map((m: any) => m.id));
+  });
+
   it("answers with a JSON 429 (not a broken stream) when the daily cap is reached, and 502 when AI fails", async () => {
     const now = Date.UTC(2033, 3, 3, 12);
     const { c } = await registeredClient({ deps: makeDeps({ ai: recAi().provider, now: () => now }) });

@@ -166,6 +166,7 @@ export const appendMessagesSchema = z.object({
 });
 export const shareSchema = z.object({ enabled: z.boolean() });
 export const feedbackSchema = z.object({ rating: z.union([z.literal(-1), z.literal(0), z.literal(1)]) });
+export const versionSelectSchema = z.object({ index: z.number().int().min(0).max(20) });
 export const ANSWER_STYLES = ["balanced", "short", "detailed"] as const;
 export const THEMES = ["light", "dark", "system"] as const;
 export const prefsSchema = z.object({

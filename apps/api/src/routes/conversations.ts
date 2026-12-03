@@ -13,6 +13,7 @@
  *   PATCH  /api/messages/:id                   {rating} feedback (see messageRoutes)
  */
 import { smartTitle } from "../lib/title";
+import { appendVersion, selectVersion, versionOf } from "../lib/versions";
 import { Hono, type Context } from "hono";
 import {
   appendMessagesSchema,
@@ -21,6 +22,7 @@ import {
   conversationPatchSchema,
   feedbackSchema,
   regenerateSchema,
+  versionSelectSchema,
   sendMessageSchema,
   shareSchema,
   truncateSchema,
@@ -252,22 +254,32 @@ conversationRoutes.post("/:id/messages", chatUserLimit, async (c) => {
 conversationRoutes.post("/:id/regenerate", chatUserLimit, async (c) => {
   const conv = await ownConversation(c, c.req.param("id"));
   const body = await parseJson(c, regenerateSchema);
-  const last = await c.env.DB.prepare("SELECT id, role FROM messages WHERE conversation_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1")
+  const last = await c.env.DB.prepare("SELECT id, role, content, meta, created_at FROM messages WHERE conversation_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1")
     .bind(conv.id)
-    .first<{ id: string; role: string }>();
+    .first<{ id: string; role: string; content: string; meta: string | null; created_at: number }>();
   if (!last) throw new ApiError(409, "conflict", { reason: "empty conversation" });
-  if (last.role === "assistant") await c.env.DB.prepare("DELETE FROM messages WHERE id = ?1").bind(last.id).run();
-  return answer(c, conv, { search: body.search, deep: body.deep, model: body.model, userMessageId: null });
+  // the old answer is replaced only when the new one is stored (a failed start keeps it), and stays reachable as a version
+  const replace =
+    last.role === "assistant" ? { id: last.id, content: last.content, meta: last.meta ? (JSON.parse(last.meta) as Record<string, unknown>) : null, created_at: last.created_at } : null;
+  return answer(c, conv, { search: body.search, deep: body.deep, model: body.model, userMessageId: null, replace });
 });
 
 /** Runs the model over the stored history and streams the answer as SSE; stores it when done. */
-async function answer(c: Context<AppEnv>, conv: ConvRow, opts: { search: boolean; deep: boolean; model?: string; userMessageId: string | null }) {
+async function answer(c: Context<AppEnv>, conv: ConvRow, opts: {
+    search: boolean;
+    deep: boolean;
+    model?: string;
+    userMessageId: string | null;
+    replace?: { id: string; content: string; meta: Record<string, unknown> | null; created_at: number } | null;
+  },
+) {
   const db = c.env.DB;
   const userId = c.var.auth!.user.id;
-  const { results } = await db
-    .prepare("SELECT role, content, meta FROM messages WHERE conversation_id = ?1 ORDER BY created_at, rowid")
+  const { results: allRows } = await db
+    .prepare("SELECT id, role, content, meta FROM messages WHERE conversation_id = ?1 ORDER BY created_at, rowid")
     .bind(conv.id)
-    .all<{ role: "user" | "assistant"; content: string; meta: string | null }>();
+    .all<{ id: string; role: "user" | "assistant"; content: string; meta: string | null }>();
+  const results = opts.replace ? allRows.filter((m) => m.id !== opts.replace!.id) : allRows; // the answer being replaced is not context
   // image turns and failed answers are not useful context for the text model
   // (decided on the parsed meta: a user turn whose attachments include kind "image" stays in context)
   const usable = results.filter((m) => {
@@ -382,11 +394,19 @@ async function answer(c: Context<AppEnv>, conv: ConvRow, opts: { search: boolean
       text = failed ? "⚠️ پاسخ‌گویی هوش مصنوعی با خطا مواجه شد. لطفاً دوباره تلاش کنید." : "⚠️ پاسخی دریافت نشد.";
     }
     const now = c.var.deps.now();
+    if (opts.replace) {
+      const vs = appendVersion(opts.replace, versionOf(text, meta, now));
+      if (vs) {
+        meta.versions = vs.versions;
+        meta.version_index = vs.index;
+      }
+    }
     await db.batch([
       db
         .prepare("INSERT INTO messages (id, conversation_id, user_id, role, content, meta, created_at) VALUES (?1, ?2, ?3, 'assistant', ?4, ?5, ?6)")
         .bind(assistantId, conv.id, userId, text, JSON.stringify(meta), now),
       db.prepare("UPDATE conversations SET updated_at = ?1 WHERE id = ?2").bind(now, conv.id),
+      ...(opts.replace ? [db.prepare("DELETE FROM messages WHERE id = ?1 AND conversation_id = ?2").bind(opts.replace.id, conv.id)] : []),
     ]);
     if (meta.error) await send({ type: "error", code: "ai_error", message: text, message_id: assistantId });
     else await send({ type: "done", message_id: assistantId, provider: out.provider, stopped: !!meta.stopped });
@@ -411,4 +431,19 @@ messageRoutes.patch("/:id", requirePermission("chat:use"), async (c) => {
     .run();
   if (!r.meta.changes) throw new ApiError(404, "not_found");
   return c.json({ id: c.req.param("id"), rating });
+});
+
+/** «نسخه‌های پاسخ»: choose which of the regenerated answers of the last message is the current one. */
+messageRoutes.post("/:id/version", requirePermission("chat:use"), async (c) => {
+  const { index } = await parseJson(c, versionSelectSchema);
+  const m = await c.env.DB.prepare("SELECT id, conversation_id, role, content, meta, rating, created_at FROM messages WHERE id = ?1 AND user_id = ?2")
+    .bind(c.req.param("id"), c.var.auth!.user.id)
+    .first<MsgRow & { conversation_id: string }>();
+  if (!m || m.role !== "assistant") throw new ApiError(404, "not_found");
+  const last = await c.env.DB.prepare("SELECT id FROM messages WHERE conversation_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(m.conversation_id).first<{ id: string }>();
+  if (last?.id !== m.id) throw new ApiError(409, "conflict", { reason: "only the last answer can switch versions" });
+  const sel = selectVersion(m.content, m.meta ? (JSON.parse(m.meta) as Record<string, unknown>) : null, index);
+  if (!sel) throw new ApiError(400, "invalid_input", { reason: "no such version" });
+  await c.env.DB.prepare("UPDATE messages SET content = ?1, meta = ?2 WHERE id = ?3").bind(sel.content, JSON.stringify(sel.meta), m.id).run();
+  return c.json(publicMessage({ ...m, content: sel.content, meta: JSON.stringify(sel.meta) }));
 });
