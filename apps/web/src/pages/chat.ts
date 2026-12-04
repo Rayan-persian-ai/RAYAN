@@ -7,6 +7,7 @@
  * 👍/👎 feedback, share links, Markdown export, keyboard shortcuts, support inbox, and the in-browser
  * offline model (wllama + Gemma 3 1B) as a manual engine or automatic fallback.
  */
+import { branchInfo, stepBranch } from "../branches";
 import { stepVersion, versionInfo } from "../versions";
 import type { Me } from "../api";
 import { api, ApiError, apiStream } from "../api";
@@ -600,17 +601,40 @@ export async function renderChat(main: HTMLElement, me: Me) {
           const t = ta.value.trim();
           if (!t || !currentId) return;
           try {
-            await api("POST", `/conversations/${currentId}/truncate`, { from_message_id: m.id });
             const idx = msgs.indexOf(m);
+            // normal chats keep the old continuation as a branch (POST /edit); image / offline-model turns use the old truncate
+            const branching = !S.image && !(S.engine === "local" && localReady);
+            if (!branching) await api("POST", `/conversations/${currentId}/truncate`, { from_message_id: m.id });
             msgs = msgs.slice(0, idx);
             paintAll();
-            void ask(t);
+            void ask(t, branching ? m.id : undefined);
           } catch (e) {
             setStatus(errorMessage(e), true);
           }
         };
       };
       el.append(edit);
+    }
+    const bi = currentId && m.id && !m.id.startsWith("tmp-") ? branchInfo(m.meta) : null;
+    if (bi) {
+      const go = async (dir: -1 | 1) => {
+        const to = stepBranch(bi, dir);
+        if (to === null || busy) return;
+        try {
+          const r = await api<{ messages: Msg[] }>("POST", `/messages/${m.id}/branch`, { index: to });
+          msgs = r.messages;
+          paintAll();
+        } catch (e) {
+          setStatus(errorMessage(e), true);
+        }
+      };
+      const prev = h("button", { type: "button", class: "icon-btn", title: "ویرایش قبلی پیام", "aria-label": "ویرایش قبلی پیام" }, "›");
+      const next = h("button", { type: "button", class: "icon-btn", title: "ویرایش بعدی پیام", "aria-label": "ویرایش بعدی پیام" }, "‹");
+      prev.disabled = bi.index === 0;
+      next.disabled = bi.index === bi.count - 1;
+      prev.onclick = () => void go(-1);
+      next.onclick = () => void go(1);
+      el.append(h("div", { class: "branch-switch" }, prev, h("span", { class: "meta-tag", title: "ویرایش‌های این پیام" }, `${num(bi.index + 1)} / ${num(bi.count)}`), next));
     }
     return el;
   }
@@ -955,7 +979,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
     return currentId;
   }
 
-  async function ask(q: string) {
+  async function ask(q: string, editFrom?: string) {
     if (busy) return;
     setStatus("");
     setBusy(true);
@@ -974,6 +998,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
       const id = await ensureConv(q);
       if (S.image) await askImage(id, q, bm, el);
       else if (S.engine === "local" && localReady) await askLocal(id, bm, el, true);
+      else if (editFrom) await askServer(id, `/conversations/${id}/edit`, { from_message_id: editFrom, content: q, search: S.search, deep: S.deep, model: modelId() }, bm, el);
       else await askServer(id, `/conversations/${id}/messages`, { content: q, search: S.search, deep: S.deep, model: modelId(), attachment_ids: sendAtts.map((a) => a.id) }, bm, el);
       if (sendAtts.length) {
         atts = atts.filter((a) => !sendAtts.includes(a));
@@ -985,15 +1010,15 @@ export async function renderChat(main: HTMLElement, me: Me) {
         bm.meta = { error: true };
       }
     }
-    await finish(bm, el);
+    await finish(bm, el, !!editFrom);
   }
 
-  async function finish(bm: Msg, el: HTMLElement) {
+  async function finish(bm: Msg, el: HTMLElement, edited = false) {
     setBusy(false);
     abort = null;
     if (!bm.content) bm.content = "…";
-    // reload from the server so ids (feedback / edit) are real
-    if (currentId && !bm.meta?.error && bm.meta?.engine !== "local-unsaved") {
+    // reload from the server so ids (feedback / edit) are real; after an edit also on errors (the old branch is kept server-side)
+    if (currentId && (!bm.meta?.error || edited) && bm.meta?.engine !== "local-unsaved") {
       try {
         const r = await api<{ conversation: Conv; messages: Msg[] }>("GET", `/conversations/${currentId}`);
         msgs = r.messages;

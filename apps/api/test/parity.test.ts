@@ -222,6 +222,45 @@ describe("streaming answers (SSE)", () => {
     expect((await c.json("POST", `/api/messages/${a.id}/version`, { index: 1 })).status).toBe(409);
   });
 
+  it("edit keeps the old continuation as a branch that can be switched back to", async () => {
+    const ai = recAi({ reply: (m) => (m.length ? `پاسخ به: ${m.at(-1)!.content}` : "") });
+    const { c } = await registeredClient({ deps: makeDeps({ ai: ai.provider }), env: { AI_DAILY_LIMIT: "100" } });
+    const id = await newConv(c);
+    await sse(await c.request("POST", `/api/conversations/${id}/messages`, { content: "پرسش اول" }));
+    await sse(await c.request("POST", `/api/conversations/${id}/messages`, { content: "پرسش دوم" }));
+    let msgs = (await c.json("GET", `/api/conversations/${id}`)).body.messages;
+    expect(msgs.map((m: any) => m.content)).toEqual(["پرسش اول", "پاسخ به: پرسش اول", "پرسش دوم", "پاسخ به: پرسش دوم"]);
+
+    // edit the first question: the whole old continuation leaves the thread but is not lost
+    const ev = await sse(await c.request("POST", `/api/conversations/${id}/edit`, { from_message_id: msgs[0].id, content: "پرسش ویرایش‌شده" }));
+    expect(ev.at(-1)!.type).toBe("done");
+    expect(ai.calls.at(-1)!.messages.map((m) => m.content).join("|")).not.toContain("پرسش دوم");
+    msgs = (await c.json("GET", `/api/conversations/${id}`)).body.messages;
+    expect(msgs.map((m: any) => m.content)).toEqual(["پرسش ویرایش‌شده", "پاسخ به: پرسش ویرایش‌شده"]);
+    expect(msgs[0].meta).toMatchObject({ branch_count: 2, branch_index: 1 });
+    expect(msgs[0].meta.branches).toBeUndefined(); // the archive is never sent to the client
+
+    // back to the original conversation, all four turns
+    const back = await c.json("POST", `/api/messages/${msgs[0].id}/branch`, { index: 0 });
+    expect(back.status).toBe(200);
+    expect(back.body.messages.map((m: any) => m.content)).toEqual(["پرسش اول", "پاسخ به: پرسش اول", "پرسش دوم", "پاسخ به: پرسش دوم"]);
+    expect(back.body.messages[0].meta).toMatchObject({ branch_count: 2, branch_index: 0 });
+    // and forward again, then continue chatting on the edited branch with the right context
+    const fwd = await c.json("POST", `/api/messages/${back.body.messages[0].id}/branch`, { index: 1 });
+    expect(fwd.body.messages.map((m: any) => m.content)).toEqual(["پرسش ویرایش‌شده", "پاسخ به: پرسش ویرایش‌شده"]);
+    await sse(await c.request("POST", `/api/conversations/${id}/messages`, { content: "ادامه" }));
+    const ctx = ai.calls.at(-1)!.messages.map((m) => m.content).join("|");
+    expect(ctx).toContain("پرسش ویرایش‌شده");
+    expect(ctx).not.toContain("پرسش دوم");
+    // invalid index / foreign or missing messages are refused
+    expect((await c.json("POST", `/api/messages/${fwd.body.messages[0].id}/branch`, { index: 1 })).status).toBe(400);
+    expect((await c.json("POST", `/api/messages/nope/branch`, { index: 0 })).status).toBe(404);
+    expect((await c.json("POST", `/api/conversations/${id}/edit`, { from_message_id: "nope", content: "x" })).status).toBe(404);
+    // another user cannot touch it
+    const other = await registeredClient({ deps: makeDeps({ ai: ai.provider }) });
+    expect((await other.c.json("POST", `/api/messages/${fwd.body.messages[0].id}/branch`, { index: 0 })).status).toBe(404);
+  });
+
   it("a regenerate that cannot start (daily cap) keeps the old answer", async () => {
     const now = Date.UTC(2041, 5, 5, 12);
     const { c } = await registeredClient({ deps: makeDeps({ ai: recAi().provider, now: () => now }) });

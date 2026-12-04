@@ -255,3 +255,4 @@ kbd { font-family: ui-monospace, monospace; font-size: .8rem; border: 1px solid 
 .hist-sep { margin: .5rem .5rem .15rem; }
 .proj-sel { width: 100%; border-radius: 10px; }
 .card-row { padding: .75rem; border: 1px solid var(--border, rgba(128,128,128,.25)); border-radius: 12px; }
+.branch-switch { display: flex; align-items: center; gap: .15rem; font-size: .85rem; }

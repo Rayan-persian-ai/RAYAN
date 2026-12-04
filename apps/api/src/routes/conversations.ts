@@ -14,9 +14,12 @@
  */
 import { smartTitle } from "../lib/title";
 import { appendVersion, selectVersion, versionOf } from "../lib/versions";
+import { archiveForEdit, publicBranchMeta, snapshotTail, switchBranch, type BranchMsg } from "../lib/branches";
 import { Hono, type Context } from "hono";
 import {
   appendMessagesSchema,
+  branchSelectSchema,
+  editMessageSchema,
   CHAT_MAX_TOTAL_CHARS,
   conversationCreateSchema,
   conversationPatchSchema,
@@ -71,7 +74,7 @@ export const publicMessage = (m: MsgRow) => ({
   id: m.id,
   role: m.role,
   content: m.content,
-  meta: m.meta ? (JSON.parse(m.meta) as Record<string, unknown>) : null,
+  meta: publicBranchMeta(m.meta ? (JSON.parse(m.meta) as Record<string, unknown>) : null),
   rating: m.rating,
   created_at: m.created_at,
 });
@@ -190,6 +193,52 @@ conversationRoutes.post("/:id/truncate", async (c) => {
     .bind(conv.id, m.created_at, m.rid)
     .run();
   return c.json({ deleted: r.meta.changes ?? 0 });
+});
+
+/** Rows of a conversation from `fromId` (a message of the user) to the end, parsed, or null when it is not there. */
+async function tailFrom(db: D1Database, convId: string, fromId: string, role: "user"): Promise<BranchMsg[] | null> {
+  const { results } = await db
+    .prepare("SELECT id, role, content, meta, rating, created_at FROM messages WHERE conversation_id = ?1 ORDER BY created_at, rowid")
+    .bind(convId)
+    .all<MsgRow>();
+  const i = results.findIndex((m) => m.id === fromId && m.role === role);
+  if (i < 0) return null;
+  return results.slice(i).map((m) => ({ id: m.id, role: m.role, content: m.content, meta: m.meta ? (JSON.parse(m.meta) as Record<string, unknown>) : null, rating: m.rating, created_at: m.created_at }));
+}
+
+const insertRow = (db: D1Database, convId: string, userId: string, m: BranchMsg) =>
+  db
+    .prepare("INSERT INTO messages (id, conversation_id, user_id, role, content, meta, rating, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")
+    .bind(m.id, convId, userId, m.role, m.content, m.meta ? JSON.stringify(m.meta) : null, m.rating, m.created_at);
+
+const deleteTail = (db: D1Database, convId: string, first: BranchMsg) =>
+  db
+    .prepare(
+      "DELETE FROM messages WHERE conversation_id = ?1 AND (created_at > ?2 OR (created_at = ?2 AND rowid >= (SELECT rowid FROM messages WHERE id = ?3)))",
+    )
+    .bind(convId, first.created_at, first.id);
+
+/**
+ * «ویرایش پیام» with branches: the edited message and everything after it are archived as a branch of the new
+ * message (switch with POST /api/messages/:id/branch) instead of being deleted; then the new text is answered.
+ */
+conversationRoutes.post("/:id/edit", chatUserLimit, async (c) => {
+  const conv = await ownConversation(c, c.req.param("id"));
+  const body = await parseJson(c, editMessageSchema);
+  const tail = await tailFrom(c.env.DB, conv.id, body.from_message_id, "user");
+  if (!tail) throw new ApiError(404, "not_found");
+  const old = tail[0]!;
+  if (old.meta?.image_request) throw new ApiError(409, "conflict", { reason: "image requests cannot be edited" });
+  const atts = old.meta?.attachments;
+  const newId = uid();
+  const now = c.var.deps.now();
+  const meta = archiveForEdit(old.meta, snapshotTail(tail), Array.isArray(atts) ? { attachments: atts } : null);
+  await c.env.DB.batch([
+    deleteTail(c.env.DB, conv.id, old),
+    insertRow(c.env.DB, conv.id, c.var.auth!.user.id, { id: newId, role: "user", content: body.content, meta, rating: null, created_at: now }),
+    c.env.DB.prepare("UPDATE conversations SET updated_at = ?1 WHERE id = ?2").bind(now, conv.id),
+  ]);
+  return answer(c, conv, { search: body.search, deep: body.deep, model: body.model, userMessageId: newId });
 });
 
 conversationRoutes.post("/:id/share", async (c) => {
@@ -446,4 +495,23 @@ messageRoutes.post("/:id/version", requirePermission("chat:use"), async (c) => {
   if (!sel) throw new ApiError(400, "invalid_input", { reason: "no such version" });
   await c.env.DB.prepare("UPDATE messages SET content = ?1, meta = ?2 WHERE id = ?3").bind(sel.content, JSON.stringify(sel.meta), m.id).run();
   return c.json(publicMessage({ ...m, content: sel.content, meta: JSON.stringify(sel.meta) }));
+});
+
+/** «شاخه‌های ویرایش»: show another edit of this user message together with the conversation that followed it. */
+messageRoutes.post("/:id/branch", requirePermission("chat:use"), async (c) => {
+  const { index } = await parseJson(c, branchSelectSchema);
+  const m = await c.env.DB.prepare("SELECT conversation_id FROM messages WHERE id = ?1 AND user_id = ?2 AND role = 'user'")
+    .bind(c.req.param("id"), c.var.auth!.user.id)
+    .first<{ conversation_id: string }>();
+  if (!m) throw new ApiError(404, "not_found");
+  const tail = await tailFrom(c.env.DB, m.conversation_id, c.req.param("id"), "user");
+  if (!tail) throw new ApiError(404, "not_found");
+  const restored = switchBranch(tail[0]!.meta, tail, index);
+  if (!restored) throw new ApiError(400, "invalid_input", { reason: "no such branch" });
+  const userId = c.var.auth!.user.id;
+  await c.env.DB.batch([deleteTail(c.env.DB, m.conversation_id, tail[0]!), ...restored.map((r) => insertRow(c.env.DB, m.conversation_id, userId, r))]);
+  const { results } = await c.env.DB.prepare("SELECT id, role, content, meta, rating, created_at FROM messages WHERE conversation_id = ?1 ORDER BY created_at, rowid")
+    .bind(m.conversation_id)
+    .all<MsgRow>();
+  return c.json({ messages: results.map(publicMessage) });
 });

@@ -206,3 +206,13 @@ export const sendCodeSchema = z.object({ email: emailSchema, purpose: z.enum(COD
 export const codeSchema = z.string().trim().regex(/^[0-9۰-۹]{6}$/, { message: "کد باید ۶ رقم باشد." });
 export const verifyCodeSchema = z.object({ email: emailSchema, code: codeSchema });
 export const resetPasswordSchema = z.object({ email: emailSchema, code: codeSchema, password: passwordSchema });
+/** POST /api/conversations/:id/edit — edit a user message: the old continuation is kept as a switchable branch. */
+export const editMessageSchema = z.object({
+  from_message_id: z.string().trim().min(1).max(64),
+  content: z.string().trim().min(1).max(4000),
+  search: z.boolean().default(false),
+  deep: z.boolean().default(false),
+  model: z.string().trim().max(40).optional(),
+});
+/** POST /api/messages/:id/branch — switch a user message to another of its edit branches. */
+export const branchSelectSchema = z.object({ index: z.number().int().min(0).max(20) });
