@@ -7,7 +7,7 @@
  * 👍/👎 feedback, share links, Markdown export, keyboard shortcuts, support inbox, and the in-browser
  * offline model (wllama + Gemma 3 1B) as a manual engine or automatic fallback.
  */
-import { branchInfo, stepBranch } from "../branches";
+import { branchInfo, mergeAtts, stepBranch } from "../branches";
 import { stepVersion, versionInfo } from "../versions";
 import type { Me } from "../api";
 import { api, ApiError, apiStream } from "../api";
@@ -593,7 +593,24 @@ export async function renderChat(main: HTMLElement, me: Me) {
         ta.value = m.content;
         const ok = h("button", { type: "button", class: "btn btn-primary btn-small" }, "ارسال دوباره");
         const cancel = h("button", { type: "button", class: "btn btn-ghost btn-small" }, "انصراف");
-        const box = h("div", { class: "edit-box" }, ta, h("div", { class: "row" }, ok, cancel));
+        // attachments the edited message keeps: the user can drop any of them (files in the composer are added on send)
+        let kept = [...ma];
+        const keptRow = h("div", { class: "attach-row in-msg" });
+        const paintKept = () => {
+          keptRow.hidden = !kept.length;
+          keptRow.replaceChildren(
+            ...kept.map((a) => {
+              const x = h("button", { type: "button", class: "icon-btn", "aria-label": "حذف پیوست " + a.name, title: "حذف پیوست از این ویرایش" }, "✕");
+              x.onclick = () => {
+                kept = kept.filter((y) => y.id !== a.id);
+                paintKept();
+              };
+              return h("span", { class: "attach-chip" }, a.kind === "image" ? "🖼️ " : "📄 ", h("span", { class: "attach-name", dir: "auto" }, a.name), x);
+            }),
+          );
+        };
+        paintKept();
+        const box = h("div", { class: "edit-box" }, ta, keptRow, h("div", { class: "row" }, ok, cancel));
         el.replaceChildren(box);
         ta.focus();
         cancel.onclick = () => el.replaceWith(userEl(m));
@@ -607,7 +624,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
             if (!branching) await api("POST", `/conversations/${currentId}/truncate`, { from_message_id: m.id });
             msgs = msgs.slice(0, idx);
             paintAll();
-            void ask(t, branching ? m.id : undefined);
+            void ask(t, branching ? m.id : undefined, branching ? kept : undefined);
           } catch (e) {
             setStatus(errorMessage(e), true);
           }
@@ -979,12 +996,14 @@ export async function renderChat(main: HTMLElement, me: Me) {
     return currentId;
   }
 
-  async function ask(q: string, editFrom?: string) {
+  async function ask(q: string, editFrom?: string, keptAtts: Att[] = []) {
     if (busy) return;
     setStatus("");
     setBusy(true);
     abort = new AbortController();
-    const sendAtts = S.image || S.engine === "local" && localReady ? [] : atts;
+    const composerAtts = S.image || (S.engine === "local" && localReady) ? [] : atts;
+    // an edited message keeps the attachments the user left on it, plus whatever is in the composer now
+    const sendAtts = editFrom ? mergeAtts(keptAtts, composerAtts) : composerAtts;
     const um: Msg = { id: "tmp-u", role: "user", content: q, meta: S.image ? { image_request: true } : sendAtts.length ? { attachments: sendAtts } : null, rating: null };
     msgs.push(um);
     // the previous last answer loses its regenerate button
@@ -998,7 +1017,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
       const id = await ensureConv(q);
       if (S.image) await askImage(id, q, bm, el);
       else if (S.engine === "local" && localReady) await askLocal(id, bm, el, true);
-      else if (editFrom) await askServer(id, `/conversations/${id}/edit`, { from_message_id: editFrom, content: q, search: S.search, deep: S.deep, model: modelId() }, bm, el);
+      else if (editFrom) await askServer(id, `/conversations/${id}/edit`, { from_message_id: editFrom, content: q, search: S.search, deep: S.deep, model: modelId(), attachment_ids: sendAtts.map((a) => a.id) }, bm, el);
       else await askServer(id, `/conversations/${id}/messages`, { content: q, search: S.search, deep: S.deep, model: modelId(), attachment_ids: sendAtts.map((a) => a.id) }, bm, el);
       if (sendAtts.length) {
         atts = atts.filter((a) => !sendAtts.includes(a));

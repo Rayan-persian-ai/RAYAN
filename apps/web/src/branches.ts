@@ -16,3 +16,11 @@ export function stepBranch(info: BranchInfo, dir: -1 | 1): number | null {
   const n = info.index + dir;
   return n < 0 || n >= info.count ? null : n;
 }
+
+export const MAX_EDIT_ATTACH = 4;
+/** Attachments an edited message is sent with: the ones it kept, then new ones from the composer (no duplicates, at most 4). */
+export function mergeAtts<T extends { id: string }>(kept: T[], added: T[], max = MAX_EDIT_ATTACH): T[] {
+  const out: T[] = [];
+  for (const a of [...kept, ...added]) if (!out.some((x) => x.id === a.id) && out.length < max) out.push(a);
+  return out;
+}

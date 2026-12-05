@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { branchInfo, stepBranch } from "../src/branches";
+import { branchInfo, mergeAtts, stepBranch } from "../src/branches";
 
 describe("edit branch switcher", () => {
   it("shows only for messages with at least two branches", () => {
@@ -14,5 +14,15 @@ describe("edit branch switcher", () => {
     expect(stepBranch({ count: 3, index: 1 }, 1)).toBe(2);
     expect(stepBranch({ count: 3, index: 0 }, -1)).toBeNull();
     expect(stepBranch({ count: 3, index: 2 }, 1)).toBeNull();
+  });
+});
+
+describe("attachments of an edited message", () => {
+  const a = (id: string) => ({ id, name: id });
+  it("keeps the kept ones first, adds new ones, drops duplicates and caps at four", () => {
+    expect(mergeAtts([a("1"), a("2")], [a("3")]).map((x) => x.id)).toEqual(["1", "2", "3"]);
+    expect(mergeAtts([a("1")], [a("1"), a("2")]).map((x) => x.id)).toEqual(["1", "2"]);
+    expect(mergeAtts([a("1"), a("2"), a("3")], [a("4"), a("5")]).map((x) => x.id)).toEqual(["1", "2", "3", "4"]);
+    expect(mergeAtts([], [])).toEqual([]);
   });
 });

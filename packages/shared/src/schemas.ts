@@ -213,6 +213,8 @@ export const editMessageSchema = z.object({
   search: z.boolean().default(false),
   deep: z.boolean().default(false),
   model: z.string().trim().max(40).optional(),
+  /** Attachments the edited message keeps. Omitted: the old message's attachments carry over; [] drops them all. */
+  attachment_ids: z.array(z.string().trim().min(1).max(64)).max(4).optional(),
 });
 /** POST /api/messages/:id/branch — switch a user message to another of its edit branches. */
 export const branchSelectSchema = z.object({ index: z.number().int().min(0).max(20) });

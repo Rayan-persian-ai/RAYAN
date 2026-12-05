@@ -90,6 +90,59 @@ describe("chat parity: pin, projects, memory, attachments, models", () => {
     expect((await c.json("POST", "/api/attachments", { kind: "image", name: "a.gif", mime: "image/gif", data: "AAAA" })).status).toBe(400);
   });
 
+  it("an edited message keeps, drops or swaps its attachments", async () => {
+    let seen: any = null;
+    const provider = { ...mockAi().provider, async chat() { return "ok"; } };
+    const deps = makeDeps({ ai: { ...provider, chatStream: async (_e, m, o) => { seen = { m, o }; return { provider: "mock", model: "m", stream: (async function* () { yield "باشه"; })() }; } } });
+    const { c } = await registeredClient({ env: { AI_DAILY_LIMIT: "100" }, deps });
+    const t = (await c.json("POST", "/api/attachments", { kind: "text", name: "notes.txt", mime: "text/plain", text: "عدد مخفی ۷۷۷" })).body.attachment;
+    const img = (await c.json("POST", "/api/attachments", { kind: "image", name: "a.jpg", mime: "image/jpeg", data: btoa("x".repeat(3000)) })).body.attachment;
+    const t2 = (await c.json("POST", "/api/attachments", { kind: "text", name: "other.txt", mime: "text/plain", text: "متن دوم ۹۹۹" })).body.attachment;
+    const id = (await c.json("POST", "/api/conversations", {})).body.conversation.id;
+    await sse(await c.request("POST", `/api/conversations/${id}/messages`, { content: "اول", attachment_ids: [t.id, img.id], model: "llama-4-scout" }));
+    const first = (await c.json("GET", `/api/conversations/${id}`)).body.messages[0];
+    const edit = (body: Record<string, unknown>) => c.request("POST", `/api/conversations/${id}/edit`, { content: "ویرایش", model: "llama-4-scout", ...body });
+    const live = async () => (await c.json("GET", `/api/conversations/${id}`)).body.messages[0];
+
+    // no attachment_ids: both attachments carry over (old behaviour)
+    await sse(await edit({ from_message_id: first.id }));
+    let m = await live();
+    expect(m.meta.attachments.map((a: any) => a.id).sort()).toEqual([t.id, img.id].sort());
+    expect(seen.o.images).toHaveLength(1);
+
+    // only the text file is kept: the model no longer gets the image
+    await sse(await edit({ from_message_id: m.id, attachment_ids: [t.id] }));
+    m = await live();
+    expect(m.meta.attachments.map((a: any) => a.id)).toEqual([t.id]);
+    expect(seen.o.images ?? []).toHaveLength(0);
+    expect(seen.m[0].content).toContain("۷۷۷");
+
+    // swap for another file; the old one disappears from the context
+    await sse(await edit({ from_message_id: m.id, attachment_ids: [t2.id] }));
+    m = await live();
+    expect(m.meta.attachments.map((a: any) => a.id)).toEqual([t2.id]);
+    expect(seen.m[0].content).toContain("۹۹۹");
+    expect(seen.m[0].content).not.toContain("۷۷۷");
+
+    // an empty list drops every attachment
+    await sse(await edit({ from_message_id: m.id, attachment_ids: [] }));
+    m = await live();
+    expect(m.meta?.attachments).toBeUndefined();
+    expect(seen.m[0].content).not.toContain("۹۹۹");
+
+    // another user's attachment is refused and nothing changes
+    const other = await registeredClient({ env: { AI_DAILY_LIMIT: "100" }, deps });
+    const foreign = (await other.c.json("POST", "/api/attachments", { kind: "text", name: "x.txt", mime: "text/plain", text: "secret" })).body.attachment;
+    const before = (await live()).id;
+    expect((await edit({ from_message_id: before, attachment_ids: [foreign.id] })).status).toBe(404);
+    expect((await live()).id).toBe(before);
+    expect((await edit({ from_message_id: before, attachment_ids: ["a", "b", "c", "d", "e"] })).status).toBe(400);
+
+    // the first version of the message still has its two attachments in the archived branch
+    const back = await c.json("POST", `/api/messages/${m.id}/branch`, { index: 0 });
+    expect(back.body.messages[0].meta.attachments).toHaveLength(2);
+  });
+
   it("lists only usable models; RAYAN is the branded default", async () => {
     const { c } = await registeredClient();
     const r = await c.json("GET", "/api/models");

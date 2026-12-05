@@ -195,6 +195,19 @@ conversationRoutes.post("/:id/truncate", async (c) => {
   return c.json({ deleted: r.meta.changes ?? 0 });
 });
 
+type AttRef = { id: string; kind: string; name: string };
+/** The user's own attachments (unattached or already in this conversation) for the given ids; 404 when one is missing. */
+async function resolveAttachments(db: D1Database, userId: string, convId: string, ids: string[]): Promise<AttRef[]> {
+  if (!ids.length) return [];
+  const ph = ids.map((_, i) => `?${i + 3}`).join(",");
+  const { results } = await db
+    .prepare(`SELECT id, kind, name FROM attachments WHERE user_id = ?1 AND (conversation_id IS NULL OR conversation_id = ?2) AND id IN (${ph})`)
+    .bind(userId, convId, ...ids)
+    .all<AttRef>();
+  if (results.length !== new Set(ids).size) throw new ApiError(404, "not_found", { reason: "attachment" });
+  return results;
+}
+
 /** Rows of a conversation from `fromId` (a message of the user) to the end, parsed, or null when it is not there. */
 async function tailFrom(db: D1Database, convId: string, fromId: string, role: "user"): Promise<BranchMsg[] | null> {
   const { results } = await db
@@ -229,14 +242,18 @@ conversationRoutes.post("/:id/edit", chatUserLimit, async (c) => {
   if (!tail) throw new ApiError(404, "not_found");
   const old = tail[0]!;
   if (old.meta?.image_request) throw new ApiError(409, "conflict", { reason: "image requests cannot be edited" });
-  const atts = old.meta?.attachments;
+  const oldAtts = old.meta?.attachments;
+  // the edited message keeps its attachments unless the client sends the list it wants to keep (attachment_ids)
+  const atts: AttRef[] | null = body.attachment_ids ? await resolveAttachments(c.env.DB, c.var.auth!.user.id, conv.id, body.attachment_ids) : null;
+  const keep = atts ?? (Array.isArray(oldAtts) ? oldAtts : []);
   const newId = uid();
   const now = c.var.deps.now();
-  const meta = archiveForEdit(old.meta, snapshotTail(tail), Array.isArray(atts) ? { attachments: atts } : null);
+  const meta = archiveForEdit(old.meta, snapshotTail(tail), keep.length ? { attachments: keep } : null);
   await c.env.DB.batch([
     deleteTail(c.env.DB, conv.id, old),
     insertRow(c.env.DB, conv.id, c.var.auth!.user.id, { id: newId, role: "user", content: body.content, meta, rating: null, created_at: now }),
     c.env.DB.prepare("UPDATE conversations SET updated_at = ?1 WHERE id = ?2").bind(now, conv.id),
+    ...(atts ?? []).map((a) => c.env.DB.prepare("UPDATE attachments SET conversation_id = ?1 WHERE id = ?2").bind(conv.id, a.id)),
   ]);
   return answer(c, conv, { search: body.search, deep: body.deep, model: body.model, userMessageId: newId });
 });
@@ -272,17 +289,7 @@ conversationRoutes.post("/:id/messages", chatUserLimit, async (c) => {
   const now = c.var.deps.now();
   const userMsgId = uid();
   const count = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM messages WHERE conversation_id = ?1").bind(conv.id).first<{ n: number }>();
-  let atts: { id: string; kind: string; name: string }[] = [];
-  if (body.attachment_ids.length) {
-    const ph = body.attachment_ids.map((_, i) => `?${i + 3}`).join(",");
-    const { results } = await c.env.DB.prepare(
-      `SELECT id, kind, name FROM attachments WHERE user_id = ?1 AND (conversation_id IS NULL OR conversation_id = ?2) AND id IN (${ph})`,
-    )
-      .bind(c.var.auth!.user.id, conv.id, ...body.attachment_ids)
-      .all<{ id: string; kind: string; name: string }>();
-    if (results.length !== new Set(body.attachment_ids).size) throw new ApiError(404, "not_found", { reason: "attachment" });
-    atts = results;
-  }
+  const atts = await resolveAttachments(c.env.DB, c.var.auth!.user.id, conv.id, body.attachment_ids);
   const stmts = [
     c.env.DB.prepare("INSERT INTO messages (id, conversation_id, user_id, role, content, meta, created_at) VALUES (?1, ?2, ?3, 'user', ?4, ?5, ?6)").bind(
       userMsgId,
