@@ -133,6 +133,8 @@ export const sendMessageSchema = z.object({
   model: z.string().trim().max(40).optional(),
   /** Files/images uploaded with POST /api/attachments, attached to this message. */
   attachment_ids: z.array(z.string().trim().min(1).max(64)).max(4).default([]),
+  /** «دستیار آماده» (see GET /api/assistants): honoured only on the first message of a conversation. */
+  assistant: z.string().trim().min(1).max(30).optional(),
 });
 export const regenerateSchema = z.object({ search: z.boolean().default(false), deep: z.boolean().default(false), model: z.string().trim().max(40).optional() });
 /** PATCH /api/conversations/:id — any subset of title / pinned / project. */

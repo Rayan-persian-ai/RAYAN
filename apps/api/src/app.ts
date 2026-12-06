@@ -23,6 +23,7 @@ import { meRoutes } from "./routes/me";
 import { taskRoutes } from "./routes/tasks";
 import { agentBotRoutes } from "./routes/agent-bots";
 import { adminDashRoutes } from "./routes/admin-dash";
+import { assistantRoutes } from "./routes/assistants";
 import { attachmentRoutes, memoryRoutes, modelRoutes, projectRoutes } from "./routes/parity";
 import { geminiKey } from "./lib/gemini";
 
@@ -67,6 +68,7 @@ export function createApp(deps: AppDeps) {
   app.route("/api/support", supportRoutes);
   app.route("/api/announcements", announcementRoutes);
   app.route("/api/models", modelRoutes);
+  app.route("/api/assistants", assistantRoutes);
   app.route("/api/projects", projectRoutes);
   app.route("/api/memories", memoryRoutes);
   app.route("/api/attachments", attachmentRoutes);

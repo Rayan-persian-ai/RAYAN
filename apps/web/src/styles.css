@@ -256,3 +256,12 @@ kbd { font-family: ui-monospace, monospace; font-size: .8rem; border: 1px solid 
 .proj-sel { width: 100%; border-radius: 10px; }
 .card-row { padding: .75rem; border: 1px solid var(--border, rgba(128,128,128,.25)); border-radius: 12px; }
 .branch-switch { display: flex; align-items: center; gap: .15rem; font-size: .85rem; }
+
+/* «دستیارهای آماده» */
+.assist-box { margin-top: 1.25rem; }
+.assist-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .5rem; max-width: 720px; margin: .5rem auto 0; }
+.assist-card { font: inherit; display: flex; flex-direction: column; align-items: center; gap: .15rem; text-align: center; padding: .6rem .5rem; background: var(--card); border: 1px solid var(--border); border-radius: 12px; cursor: pointer; color: var(--fg); }
+.assist-card:hover, .assist-card:focus-visible { border-color: var(--primary); background: var(--accent-soft); }
+.assist-ico { font-size: 1.4rem; }
+.role-bar { display: flex; align-items: center; gap: .35rem; flex-wrap: wrap; padding: .3rem 1rem; background: var(--accent-soft); border-top: 1px solid var(--border); font-size: .9rem; }
+.role-bar .icon-btn { margin-inline-start: auto; }

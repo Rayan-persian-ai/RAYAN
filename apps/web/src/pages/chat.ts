@@ -7,6 +7,9 @@
  * 👍/👎 feedback, share links, Markdown export, keyboard shortcuts, support inbox, and the in-browser
  * offline model (wllama + Gemma 3 1B) as a manual engine or automatic fallback.
  */
+import { assistantToSend, roleOf, type AssistantOpt } from "../assistants";
+import { dayGroup, GROUP_LABEL, type DayGroup } from "../history-groups";
+import { loadDraft, saveDraft } from "../drafts";
 import { branchInfo, mergeAtts, stepBranch } from "../branches";
 import { stepVersion, versionInfo } from "../versions";
 import type { Me } from "../api";
@@ -157,9 +160,10 @@ export async function renderChat(main: HTMLElement, me: Me) {
   );
   const toggleSide = h("button", { type: "button", class: "btn btn-ghost btn-small", title: "نوار کناری (Ctrl+Shift+S)", "aria-label": "نوار کناری" }, "☰");
   const title = h("h1", { class: "chat-title" }, "گفت‌وگو با رایان");
+  const roleTag = h("span", { class: "badge", hidden: true });
   const shareBtn = h("button", { type: "button", class: "btn btn-ghost btn-small", hidden: true }, "اشتراک‌گذاری");
   const exportBtn = h("button", { type: "button", class: "btn btn-ghost btn-small", hidden: true, title: "Ctrl+Shift+E" }, "خروجی Markdown");
-  const top = h("div", { class: "chat-top" }, toggleSide, title, h("div", { class: "row" }, shareBtn, exportBtn));
+  const top = h("div", { class: "chat-top" }, toggleSide, title, roleTag, h("div", { class: "row" }, shareBtn, exportBtn));
 
   const thread = h("div", { class: "thread", role: "log", "aria-live": "polite" });
   const welcome = h(
@@ -187,6 +191,12 @@ export async function renderChat(main: HTMLElement, me: Me) {
     );
   }
   welcome.append(chips);
+  let assistants: AssistantOpt[] = [];
+  let picked: AssistantOpt | null = null;
+  const assistRow = h("div", { class: "assist-row" });
+  const assistBox = h("div", { class: "assist-box", hidden: true }, h("p", { class: "muted small" }, "یا با یک دستیار آماده شروع کنید"), assistRow);
+  welcome.append(assistBox);
+  const roleBar = h("div", { class: "role-bar", hidden: true });
   const scroll = h("div", { class: "scroll" }, welcome, thread);
 
   const input = h("textarea", { rows: 1, maxlength: 4000, placeholder: "پیام خود را بنویسید…", "aria-label": "پیام" });
@@ -228,7 +238,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
     h("div", { class: "composer-bar" }, h("div", { class: "row" }, tSearch, tDeep, tImage, imgSize, engineSel, modelSel), h("div", { class: "row" }, attachBtn, emojiBtn, micBtn, send, stop)),
   );
   const disclaimer = h("p", { class: "disclaimer muted" }, "رایان ممکن است اشتباه کند؛ اطلاعات مهم را بررسی کنید.", " ", usage);
-  const pane = h("section", { class: "pane" }, top, scroll, status, form, disclaimer);
+  const pane = h("section", { class: "pane" }, top, scroll, status, roleBar, form, disclaimer);
   const scrim = h("div", { class: "scrim" });
   const shell = h("div", { class: "chat-shell" + (S.side && !isMobile() ? "" : " side-closed") }, side, scrim, pane);
   sideClose.onclick = scrim.onclick = () => shell.classList.add("side-closed");
@@ -325,7 +335,9 @@ export async function renderChat(main: HTMLElement, me: Me) {
     input.style.height = Math.min(input.scrollHeight, 220) + "px";
     send.disabled = !input.value.trim() || busy;
   };
+  const draftKey = () => currentId ?? "new";
   input.addEventListener("input", grow);
+  input.addEventListener("input", () => saveDraft(localStorage, draftKey(), input.value));
   input.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
       ev.preventDefault();
@@ -336,6 +348,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
     ev.preventDefault();
     const q = input.value.trim();
     if (!q || busy) return;
+    saveDraft(localStorage, draftKey(), ""); // sent: the draft is gone
     input.value = "";
     grow();
     void ask(q);
@@ -369,6 +382,35 @@ export async function renderChat(main: HTMLElement, me: Me) {
     modelSel.title = m?.desc ?? "انتخاب مدل";
     if (atts.some((a) => a.kind === "image") && m && !m.vision) setStatus("این مدل تصویر را نمی‌فهمد؛ برای پیوست تصویر «رایان» یا یک مدل با فهم تصویر را انتخاب کنید.", true);
   };
+  const defaultHint = input.placeholder;
+  function pickAssistant(a: AssistantOpt | null) {
+    picked = a;
+    roleBar.replaceChildren();
+    roleBar.hidden = !a;
+    input.placeholder = a?.hint ?? defaultHint;
+    if (a) {
+      const x = h("button", { type: "button", class: "icon-btn", "aria-label": "حذف دستیار", title: "بدون دستیار" }, "✕");
+      x.onclick = () => pickAssistant(null);
+      roleBar.append(h("span", {}, `${a.icon} دستیار: `), h("strong", {}, a.name), h("span", { class: "muted small" }, " — " + a.desc), x);
+      input.focus();
+    }
+  }
+  async function loadAssistants() {
+    try {
+      assistants = (await api<{ assistants: AssistantOpt[] }>("GET", "/assistants")).assistants;
+    } catch {
+      return; // the welcome screen simply has no role picker
+    }
+    assistRow.replaceChildren(
+      ...assistants.map((a) => {
+        const b = h("button", { type: "button", class: "assist-card", title: a.desc }, h("span", { class: "assist-ico" }, a.icon), h("strong", {}, a.name), h("small", { class: "muted" }, a.desc));
+        b.onclick = () => pickAssistant(a);
+        return b;
+      }),
+    );
+    assistBox.hidden = !assistants.length;
+    updateTop();
+  }
   async function loadModels() {
     try {
       models = (await api<{ models: ModelOpt[] }>("GET", "/models")).models;
@@ -473,13 +515,19 @@ export async function renderChat(main: HTMLElement, me: Me) {
     const shown = S.project ? convs.filter((c) => c.project_id === S.project) : convs;
     if (!shown.length) histList.append(h("p", { class: "muted small" }, filter ? "نتیجه‌ای پیدا نشد." : "هنوز گفت‌وگویی ندارید."));
     let sawPinned = false;
+    let group: DayGroup | null = null;
+    const nowTs = Date.now();
     for (const c of shown) {
       if (c.pinned_at && !sawPinned) {
         sawPinned = true;
         histList.append(h("p", { class: "hist-sep muted small" }, "📌 سنجاق‌شده"));
-      } else if (!c.pinned_at && sawPinned) {
+      } else if (!c.pinned_at) {
         sawPinned = false;
-        histList.append(h("p", { class: "hist-sep muted small" }, "گفت‌وگوهای دیگر"));
+        const g = dayGroup(c.updated_at, nowTs);
+        if (g !== group) {
+          group = g;
+          histList.append(h("p", { class: "hist-sep muted small" }, GROUP_LABEL[g]));
+        }
       }
       const label = h("span", { class: "hist-title" }, c.title);
       const pin = h("button", { type: "button", class: "icon-btn" + (c.pinned_at ? " on" : ""), title: c.pinned_at ? "برداشتن سنجاق" : "سنجاق کردن", "aria-label": c.pinned_at ? "برداشتن سنجاق" : "سنجاق کردن", "aria-pressed": String(!!c.pinned_at) }, "📌");
@@ -547,11 +595,18 @@ export async function renderChat(main: HTMLElement, me: Me) {
     title.textContent = c?.title ?? "گفت‌وگو با رایان";
     shareBtn.hidden = exportBtn.hidden = !(currentId && msgs.length);
     welcome.hidden = !!msgs.length;
+    const role = roleOf(msgs, assistants);
+    roleTag.hidden = !role;
+    roleTag.textContent = role ? `${role.icon} ${role.name}` : "";
+    if (msgs.length && picked) pickAssistant(null);
   }
   function openChat(id: string | null) {
     abort?.abort();
+    if (!id || id !== currentId) pickAssistant(null);
     currentId = id;
     msgs = [];
+    input.value = loadDraft(localStorage, draftKey()); // unsent text of that conversation comes back
+    grow();
     thread.replaceChildren();
     updateTop();
     renderHist();
@@ -1004,7 +1059,8 @@ export async function renderChat(main: HTMLElement, me: Me) {
     const composerAtts = S.image || (S.engine === "local" && localReady) ? [] : atts;
     // an edited message keeps the attachments the user left on it, plus whatever is in the composer now
     const sendAtts = editFrom ? mergeAtts(keptAtts, composerAtts) : composerAtts;
-    const um: Msg = { id: "tmp-u", role: "user", content: q, meta: S.image ? { image_request: true } : sendAtts.length ? { attachments: sendAtts } : null, rating: null };
+    const role = editFrom ? undefined : assistantToSend(!msgs.length, picked);
+    const um: Msg = { id: "tmp-u", role: "user", content: q, meta: S.image ? { image_request: true } : sendAtts.length || role ? { ...(sendAtts.length ? { attachments: sendAtts } : {}), ...(role ? { assistant: role } : {}) } : null, rating: null };
     msgs.push(um);
     // the previous last answer loses its regenerate button
     paintAll();
@@ -1018,7 +1074,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
       if (S.image) await askImage(id, q, bm, el);
       else if (S.engine === "local" && localReady) await askLocal(id, bm, el, true);
       else if (editFrom) await askServer(id, `/conversations/${id}/edit`, { from_message_id: editFrom, content: q, search: S.search, deep: S.deep, model: modelId(), attachment_ids: sendAtts.map((a) => a.id) }, bm, el);
-      else await askServer(id, `/conversations/${id}/messages`, { content: q, search: S.search, deep: S.deep, model: modelId(), attachment_ids: sendAtts.map((a) => a.id) }, bm, el);
+      else await askServer(id, `/conversations/${id}/messages`, { content: q, search: S.search, deep: S.deep, model: modelId(), attachment_ids: sendAtts.map((a) => a.id), ...(role ? { assistant: role } : {}) }, bm, el);
       if (sendAtts.length) {
         atts = atts.filter((a) => !sendAtts.includes(a));
         paintAtts();
@@ -1178,6 +1234,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
 
   // ---------- start ----------
   refreshToggles();
+  void loadAssistants();
   void loadModels().then(refreshToggles);
   void loadProjects().then(renderHist);
   if (local.supported()) {

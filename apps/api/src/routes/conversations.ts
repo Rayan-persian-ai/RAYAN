@@ -18,6 +18,7 @@ import { archiveForEdit, publicBranchMeta, snapshotTail, switchBranch, type Bran
 import { Hono, type Context } from "hono";
 import {
   appendMessagesSchema,
+  assistantById,
   branchSelectSchema,
   editMessageSchema,
   CHAT_MAX_TOTAL_CHARS,
@@ -49,6 +50,13 @@ export const conversationRoutes = new Hono<AppEnv>();
 export const messageRoutes = new Hono<AppEnv>();
 
 const uid = () => crypto.randomUUID();
+/** Meta of a new user message: attachments and (first message only) the chosen «دستیار آماده» id. */
+function firstMeta(atts: unknown[], assistant?: string): string | null {
+  const meta: Record<string, unknown> = {};
+  if (atts.length) meta.attachments = atts;
+  if (assistantById(assistant)) meta.assistant = assistant;
+  return Object.keys(meta).length ? JSON.stringify(meta) : null;
+}
 const titleOf = (s: string) => smartTitle(s);
 
 interface ConvRow {
@@ -248,7 +256,10 @@ conversationRoutes.post("/:id/edit", chatUserLimit, async (c) => {
   const keep = atts ?? (Array.isArray(oldAtts) ? oldAtts : []);
   const newId = uid();
   const now = c.var.deps.now();
-  const meta = archiveForEdit(old.meta, snapshotTail(tail), keep.length ? { attachments: keep } : null);
+  const newMeta: Record<string, unknown> = {};
+  if (keep.length) newMeta.attachments = keep;
+  if (assistantById(old.meta?.assistant)) newMeta.assistant = old.meta!.assistant; // the role chosen on the first message survives an edit
+  const meta = archiveForEdit(old.meta, snapshotTail(tail), Object.keys(newMeta).length ? newMeta : null);
   await c.env.DB.batch([
     deleteTail(c.env.DB, conv.id, old),
     insertRow(c.env.DB, conv.id, c.var.auth!.user.id, { id: newId, role: "user", content: body.content, meta, rating: null, created_at: now }),
@@ -296,7 +307,7 @@ conversationRoutes.post("/:id/messages", chatUserLimit, async (c) => {
       conv.id,
       c.var.auth!.user.id,
       body.content,
-      atts.length ? JSON.stringify({ attachments: atts }) : null,
+      firstMeta(atts, count?.n ? undefined : body.assistant),
       now,
     ),
     ...atts.map((a) => c.env.DB.prepare("UPDATE attachments SET conversation_id = ?1 WHERE id = ?2").bind(conv.id, a.id)),
@@ -378,6 +389,9 @@ async function answer(c: Context<AppEnv>, conv: ConvRow, opts: {
     const mem = await memoryPrompt(db, userId);
     if (mem) system += "\n\n" + mem;
   }
+  const firstUser = allRows.find((m) => m.role === "user");
+  const role = assistantById(firstUser?.meta ? (JSON.parse(firstUser.meta) as { assistant?: unknown }).assistant : null);
+  if (role) system += `\n\nنقش این گفت‌وگو («${role.name}»):\n${role.prompt}`;
   if (conv.project_id) {
     const p = await db.prepare("SELECT name, instructions FROM projects WHERE id = ?1 AND user_id = ?2").bind(conv.project_id, userId).first<{ name: string; instructions: string }>();
     if (p) system += `\n\nاین گفت‌وگو در پروژهٔ «${p.name}» است.` + (p.instructions ? ` دستورهای پروژه (از طرف کاربر):\n${p.instructions}` : "");
