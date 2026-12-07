@@ -1,3 +1,4 @@
+import { z } from "zod";
 /**
  * «دستیارهای آماده»: ready-made roles a user can start a conversation with (like ChatGPT's custom GPTs, but
  * built-in and free). The role is chosen on the first message and kept in that message's meta (no schema change);
@@ -83,3 +84,16 @@ export const ASSISTANTS: readonly Assistant[] = [
 ];
 
 export const assistantById = (id: unknown): Assistant | null => (typeof id === "string" ? (ASSISTANTS.find((a) => a.id === id) ?? null) : null);
+
+/** User-made assistants live in the user's prefs JSON (no schema change); ids start with "c_". */
+export const CUSTOM_ASSISTANT_MAX = 8;
+export const CUSTOM_ASSISTANT_PREFIX = "c_";
+export const customAssistantSchema = z.object({
+  icon: z.string().trim().min(1).max(8).default("🤖"),
+  name: z.string().trim().min(1).max(30),
+  desc: z.string().trim().max(80).default(""),
+  prompt: z.string().trim().min(10).max(400),
+  hint: z.string().trim().max(80).default(""),
+});
+export type CustomAssistantInput = z.infer<typeof customAssistantSchema>;
+export type CustomAssistant = CustomAssistantInput & { id: string };

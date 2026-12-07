@@ -5,6 +5,8 @@ export interface AssistantOpt {
   name: string;
   desc: string;
   hint: string;
+  /** The user's own assistant (has a prompt, editable in settings). */
+  custom?: boolean;
 }
 
 /** The role of a conversation = the `assistant` id stored in its first user message's meta (if still in the list). */

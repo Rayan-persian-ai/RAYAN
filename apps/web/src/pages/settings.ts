@@ -195,7 +195,7 @@ export async function renderSettings(main: HTMLElement, me: Me) {
   }
   const data = h("section", { class: "card stack" }, h("h2", {}, "مصرف و داده‌های من"), h("p", { class: "muted" }, me.user.email), stats, h("div", { class: "row" }, exp, delAll), dataOut);
 
-  out.append(persona, memorySection(), projectsSection(), theme, offline, data);
+  out.append(persona, memorySection(), assistantsSection(), projectsSection(), theme, offline, data);
   applyTheme();
 }
 
@@ -312,6 +312,68 @@ function projectsSection(): HTMLElement {
     list,
     name,
     ins,
+    h("div", { class: "row" }, add),
+    out,
+  );
+}
+
+// ---------- custom assistants (user-made roles; shown on the chat welcome screen next to the built-in ones) ----------
+function assistantsSection(): HTMLElement {
+  type Mine = { id: string; icon: string; name: string; desc: string; prompt: string; hint: string; custom?: boolean };
+  const list = h("div", { class: "stack" });
+  const out = h("div");
+  const icon = h("input", { maxlength: 8, value: "🤖", "aria-label": "نماد", class: "assist-icon-input" });
+  const name = h("input", { maxlength: 30, placeholder: "نام دستیار، مثلاً: مربی ورزش" });
+  const desc = h("input", { maxlength: 80, placeholder: "توضیح یک‌خطی (اختیاری)" });
+  const prompt = h("textarea", { rows: 4, maxlength: 400, placeholder: "نقش و رفتار دستیار را بنویسید (حداقل ۱۰ نویسه) — مثلاً: «تو مربی ورزشی هستی که برنامهٔ تمرین ساده و ایمن می‌دهی…»" });
+  const add = h("button", { type: "button", class: "btn btn-primary" }, "ساخت دستیار");
+  const load = async () => {
+    try {
+      const mine = (await api<{ assistants: Mine[] }>("GET", "/assistants")).assistants.filter((a) => a.custom);
+      list.replaceChildren(...(mine.length ? [] : [h("p", { class: "muted" }, "هنوز دستیار شخصی نساخته‌اید.")]));
+      for (const a of mine) {
+        const i = h("input", { maxlength: 8, value: a.icon, "aria-label": "نماد", class: "assist-icon-input" });
+        const n = h("input", { maxlength: 30, value: a.name, "aria-label": "نام" });
+        const d = h("input", { maxlength: 80, value: a.desc, "aria-label": "توضیح" });
+        const t = h("textarea", { rows: 4, maxlength: 400, "aria-label": "دستور دستیار" });
+        t.value = a.prompt;
+        const save = h("button", { type: "button", class: "btn btn-small" }, "ذخیره");
+        const del = h("button", { type: "button", class: "btn btn-ghost btn-small btn-danger" }, "حذف");
+        save.onclick = () =>
+          withBusy(save, out, async () => {
+            await api("PUT", `/assistants/custom/${a.id}`, { icon: i.value.trim() || "🤖", name: n.value.trim(), desc: d.value.trim(), prompt: t.value.trim(), hint: a.hint });
+            out.replaceChildren(alertBox("ذخیره شد.", "ok"));
+          });
+        del.onclick = async () => {
+          if (!confirm(`دستیار «${a.name}» حذف شود؟ گفت‌وگوهای قبلی می‌مانند ولی نقش دیگر اعمال نمی‌شود.`)) return;
+          await api("DELETE", `/assistants/custom/${a.id}`).catch((e) => out.replaceChildren(alertBox(errorMessage(e))));
+          await load();
+        };
+        list.append(h("div", { class: "card-row stack" }, h("div", { class: "row" }, i, n), d, t, h("div", { class: "row" }, save, del)));
+      }
+    } catch (e) {
+      out.replaceChildren(alertBox(errorMessage(e)));
+    }
+  };
+  add.onclick = () =>
+    withBusy(add, out, async () => {
+      if (!name.value.trim()) throw new Error("نام دستیار را بنویسید.");
+      if (prompt.value.trim().length < 10) throw new Error("دستور دستیار حداقل ۱۰ نویسه باشد.");
+      await api("POST", "/assistants/custom", { icon: icon.value.trim() || "🤖", name: name.value.trim(), desc: desc.value.trim(), prompt: prompt.value.trim() });
+      name.value = desc.value = prompt.value = "";
+      out.replaceChildren(alertBox("دستیار ساخته شد؛ در صفحهٔ خوش‌آمد گفت‌وگو می‌بینیدش.", "ok"));
+      await load();
+    });
+  void load();
+  return h(
+    "section",
+    { class: "card stack" },
+    h("h2", {}, "🤖 دستیارهای من"),
+    h("p", { class: "muted" }, "تا ۸ دستیار با نقش و دستور اختصاصی خودتان بسازید. در صفحهٔ گفت‌وگو کنار دستیارهای آماده دیده می‌شوند و نقششان در تمام آن گفت‌وگو اعمال می‌شود."),
+    list,
+    h("div", { class: "row" }, icon, name),
+    desc,
+    prompt,
     h("div", { class: "row" }, add),
     out,
   );

@@ -263,5 +263,8 @@ kbd { font-family: ui-monospace, monospace; font-size: .8rem; border: 1px solid 
 .assist-card { font: inherit; display: flex; flex-direction: column; align-items: center; gap: .15rem; text-align: center; padding: .6rem .5rem; background: var(--card); border: 1px solid var(--border); border-radius: 12px; cursor: pointer; color: var(--fg); }
 .assist-card:hover, .assist-card:focus-visible { border-color: var(--primary); background: var(--accent-soft); }
 .assist-ico { font-size: 1.4rem; }
+.assist-new { text-decoration: none; border-style: dashed; }
+.assist-mine { border-color: var(--primary); }
+.assist-icon-input { max-width: 4.5rem; text-align: center; }
 .role-bar { display: flex; align-items: center; gap: .35rem; flex-wrap: wrap; padding: .3rem 1rem; background: var(--accent-soft); border-top: 1px solid var(--border); font-size: .9rem; }
 .role-bar .icon-btn { margin-inline-start: auto; }

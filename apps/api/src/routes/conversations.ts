@@ -18,7 +18,6 @@ import { archiveForEdit, publicBranchMeta, snapshotTail, switchBranch, type Bran
 import { Hono, type Context } from "hono";
 import {
   appendMessagesSchema,
-  assistantById,
   branchSelectSchema,
   editMessageSchema,
   CHAT_MAX_TOTAL_CHARS,
@@ -38,6 +37,7 @@ import { guardedStream } from "../lib/ai-guard";
 import { randomToken } from "../lib/crypto";
 import { ApiError } from "../lib/errors";
 import { parseJson } from "../lib/request";
+import { resolveAssistant } from "../lib/custom-assistants";
 import { searchGanjoor, versesPrompt } from "../lib/ganjoor";
 import { isQuoteRequest, needsSearch, quoteGuard, searchWikipedia, sourcesPrompt, type Source } from "../lib/websearch";
 import { chatUserLimit, requirePermission } from "../middleware/auth";
@@ -51,10 +51,10 @@ export const messageRoutes = new Hono<AppEnv>();
 
 const uid = () => crypto.randomUUID();
 /** Meta of a new user message: attachments and (first message only) the chosen «دستیار آماده» id. */
-function firstMeta(atts: unknown[], assistant?: string): string | null {
+function firstMeta(atts: unknown[], assistant?: string | null): string | null {
   const meta: Record<string, unknown> = {};
   if (atts.length) meta.attachments = atts;
-  if (assistantById(assistant)) meta.assistant = assistant;
+  if (assistant) meta.assistant = assistant; // already resolved (built-in or the user's own) by the caller
   return Object.keys(meta).length ? JSON.stringify(meta) : null;
 }
 const titleOf = (s: string) => smartTitle(s);
@@ -258,7 +258,7 @@ conversationRoutes.post("/:id/edit", chatUserLimit, async (c) => {
   const now = c.var.deps.now();
   const newMeta: Record<string, unknown> = {};
   if (keep.length) newMeta.attachments = keep;
-  if (assistantById(old.meta?.assistant)) newMeta.assistant = old.meta!.assistant; // the role chosen on the first message survives an edit
+  if (await resolveAssistant(c.env.DB, c.var.auth!.user.id, old.meta?.assistant)) newMeta.assistant = old.meta!.assistant; // the role chosen on the first message survives an edit
   const meta = archiveForEdit(old.meta, snapshotTail(tail), Object.keys(newMeta).length ? newMeta : null);
   await c.env.DB.batch([
     deleteTail(c.env.DB, conv.id, old),
@@ -301,13 +301,14 @@ conversationRoutes.post("/:id/messages", chatUserLimit, async (c) => {
   const userMsgId = uid();
   const count = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM messages WHERE conversation_id = ?1").bind(conv.id).first<{ n: number }>();
   const atts = await resolveAttachments(c.env.DB, c.var.auth!.user.id, conv.id, body.attachment_ids);
+  const roleId = count?.n ? null : ((await resolveAssistant(c.env.DB, c.var.auth!.user.id, body.assistant))?.id ?? null);
   const stmts = [
     c.env.DB.prepare("INSERT INTO messages (id, conversation_id, user_id, role, content, meta, created_at) VALUES (?1, ?2, ?3, 'user', ?4, ?5, ?6)").bind(
       userMsgId,
       conv.id,
       c.var.auth!.user.id,
       body.content,
-      firstMeta(atts, count?.n ? undefined : body.assistant),
+      firstMeta(atts, roleId),
       now,
     ),
     ...atts.map((a) => c.env.DB.prepare("UPDATE attachments SET conversation_id = ?1 WHERE id = ?2").bind(conv.id, a.id)),
@@ -390,8 +391,8 @@ async function answer(c: Context<AppEnv>, conv: ConvRow, opts: {
     if (mem) system += "\n\n" + mem;
   }
   const firstUser = allRows.find((m) => m.role === "user");
-  const role = assistantById(firstUser?.meta ? (JSON.parse(firstUser.meta) as { assistant?: unknown }).assistant : null);
-  if (role) system += `\n\nنقش این گفت‌وگو («${role.name}»):\n${role.prompt}`;
+  const role = await resolveAssistant(db, userId, firstUser?.meta ? (JSON.parse(firstUser.meta) as { assistant?: unknown }).assistant : null);
+  if (role) system += `\n\nنقش این گفت‌وگو («${role.name}»${role.id.startsWith("c_") ? "، تعریف‌شده توسط کاربر" : ""}):\n${role.prompt}`;
   if (conv.project_id) {
     const p = await db.prepare("SELECT name, instructions FROM projects WHERE id = ?1 AND user_id = ?2").bind(conv.project_id, userId).first<{ name: string; instructions: string }>();
     if (p) system += `\n\nاین گفت‌وگو در پروژهٔ «${p.name}» است.` + (p.instructions ? ` دستورهای پروژه (از طرف کاربر):\n${p.instructions}` : "");

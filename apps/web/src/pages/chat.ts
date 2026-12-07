@@ -403,10 +403,11 @@ export async function renderChat(main: HTMLElement, me: Me) {
     }
     assistRow.replaceChildren(
       ...assistants.map((a) => {
-        const b = h("button", { type: "button", class: "assist-card", title: a.desc }, h("span", { class: "assist-ico" }, a.icon), h("strong", {}, a.name), h("small", { class: "muted" }, a.desc));
+        const b = h("button", { type: "button", class: `assist-card${a.custom ? " assist-mine" : ""}`, title: a.desc || a.name }, h("span", { class: "assist-ico" }, a.icon), h("strong", {}, a.name), h("small", { class: "muted" }, a.desc || (a.custom ? "دستیار شخصی من" : "")));
         b.onclick = () => pickAssistant(a);
         return b;
       }),
+      h("a", { class: "assist-card assist-new", href: "#/settings", title: "ساخت دستیار شخصی در تنظیمات" }, h("span", { class: "assist-ico" }, "➕"), h("strong", {}, "دستیار تازه"), h("small", { class: "muted" }, "ساخت دستیار شخصی")),
     );
     assistBox.hidden = !assistants.length;
     updateTop();
