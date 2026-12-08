@@ -153,7 +153,21 @@ export async function renderSettings(main: HTMLElement, me: Me) {
   const stats = h("div", { class: "grid stats" });
   const dataOut = h("div");
   const exp = h("button", { type: "button", class: "btn" }, "⬇ خروجی همهٔ گفت‌وگوها (zip)");
+  const expJson = h("button", { type: "button", class: "btn" }, "⬇ دریافت همهٔ داده‌های من (JSON)");
   const delAll = h("button", { type: "button", class: "btn btn-danger" }, "حذف همهٔ گفت‌وگوها");
+  const quotaBox = h("div", { class: "muted small" });
+  expJson.onclick = async () => {
+    expJson.disabled = true;
+    try {
+      const d = await api<{ conversations: unknown[]; memories: unknown[] }>("GET", "/me/export");
+      saveBlob(`rayan-export-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(d, null, 2), "application/json");
+      dataOut.replaceChildren(alertBox(`${num(d.conversations.length)} گفت‌وگو و ${num(d.memories.length)} خاطره در فایل JSON ذخیره شد.`, "ok"));
+    } catch (e) {
+      dataOut.replaceChildren(alertBox(errorMessage(e)));
+    } finally {
+      expJson.disabled = false;
+    }
+  };
   exp.onclick = async () => {
     exp.disabled = true;
     try {
@@ -193,7 +207,16 @@ export async function renderSettings(main: HTMLElement, me: Me) {
   } catch {
     /* stats optional */
   }
-  const data = h("section", { class: "card stack" }, h("h2", {}, "مصرف و داده‌های من"), h("p", { class: "muted" }, me.user.email), stats, h("div", { class: "row" }, exp, delAll), dataOut);
+  try {
+    const q = (await api<{ quota: { used: number; limit: number; remaining: number; resets_at: number } }>("GET", "/me/quota")).quota;
+    const at = new Date(q.resets_at).toLocaleTimeString("fa-IR", { hour: "2-digit", minute: "2-digit" });
+    quotaBox.textContent = q.remaining > 0
+      ? `سهمیهٔ رایگان هوش مصنوعی امروز (مشترک میان همهٔ کاربران): ${num(q.remaining)} از ${num(q.limit)} باقی مانده؛ ساعت ${at} (به وقت دستگاه شما) دوباره پر می‌شود.`
+      : `سهمیهٔ رایگان هوش مصنوعی امروز تمام شده؛ ساعت ${at} (به وقت دستگاه شما) دوباره پر می‌شود.`;
+  } catch {
+    /* quota optional */
+  }
+  const data = h("section", { class: "card stack" }, h("h2", {}, "مصرف و داده‌های من"), h("p", { class: "muted" }, me.user.email), stats, quotaBox, h("div", { class: "row" }, exp, expJson, delAll), dataOut);
 
   out.append(persona, memorySection(), assistantsSection(), projectsSection(), theme, offline, data);
   applyTheme();

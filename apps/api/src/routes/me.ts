@@ -4,6 +4,8 @@ import type { AppEnv } from "../env";
 import { listCustomAssistants } from "../lib/custom-assistants";
 import { parseJson } from "../lib/request";
 import { requireAuth } from "../middleware/auth";
+import { AI_SERVICE, envAiLimit, getUsage, utcDay } from "../lib/cost";
+import { EXPORT_VERSION, buildExport } from "../lib/export";
 
 export const meRoutes = new Hono<AppEnv>();
 
@@ -46,4 +48,31 @@ meRoutes.get("/stats", requireAuth, async (c) => {
     .bind(id)
     .first();
   return c.json({ stats: r });
+});
+
+/**
+ * «سهمیهٔ امروز»: the free AI allowance is one shared daily pool (Cost Controller), so tell the user how much is left
+ * and when it resets (next 00:00 UTC) instead of letting them discover it from an error.
+ */
+meRoutes.get("/quota", requireAuth, async (c) => {
+  const now = c.var.deps.now();
+  const u = await getUsage(c.env.DB, AI_SERVICE, now, envAiLimit(c.env));
+  const resets = Date.parse(`${utcDay(now)}T00:00:00Z`) + 86_400_000;
+  return c.json({
+    quota: { day: u.day, used: u.count, limit: u.limit, remaining: Math.max(0, u.limit - u.count), resets_at: resets },
+  });
+});
+
+/** «دریافت همهٔ داده‌های من»: one JSON file with everything the user owns (never password hashes, sessions or secrets). */
+meRoutes.get("/export", requireAuth, async (c) => {
+  const data = await buildExport(c.env.DB, c.var.auth!.user, c.var.deps.now());
+  return new Response(JSON.stringify(data, null, 2), {
+    status: 200,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "content-disposition": `attachment; filename="rayan-export-${utcDay(c.var.deps.now())}.json"`,
+      "cache-control": "no-store",
+      "x-rayan-export-version": String(EXPORT_VERSION),
+    },
+  });
 });
