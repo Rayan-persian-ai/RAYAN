@@ -1,6 +1,7 @@
 /** «تنظیمات»: personalisation, theme, offline model, usage, data export/delete (old site: profile.html / settings.js). */
 import type { Me } from "../api";
-import { api, applyTheme, setTheme, type Prefs } from "../api";
+import { api, applyTheme, clearMe, setTheme, type Prefs } from "../api";
+import { navigate } from "../nav";
 import * as local from "../local-llm";
 import { alertBox, date, errorMessage, h, num, withBusy } from "../ui";
 import { makeZip } from "../zip";
@@ -218,7 +219,7 @@ export async function renderSettings(main: HTMLElement, me: Me) {
   }
   const data = h("section", { class: "card stack" }, h("h2", {}, "مصرف و داده‌های من"), h("p", { class: "muted" }, me.user.email), stats, quotaBox, h("div", { class: "row" }, exp, expJson, delAll), dataOut);
 
-  out.append(persona, memorySection(), assistantsSection(), projectsSection(), theme, offline, data);
+  out.append(persona, memorySection(), assistantsSection(), projectsSection(), theme, offline, data, deleteAccountSection(me));
   applyTheme();
 }
 
@@ -398,6 +399,33 @@ function assistantsSection(): HTMLElement {
     desc,
     prompt,
     h("div", { class: "row" }, add),
+    out,
+  );
+}
+
+
+// ---------- delete my account (permanent; email retyped + password for password accounts) ----------
+function deleteAccountSection(me: Me): HTMLElement {
+  const out = h("div");
+  const email = h("input", { type: "email", autocomplete: "off", placeholder: me.user.email, dir: "ltr", "aria-label": "ایمیل حساب برای تأیید" });
+  const pass = h("input", { type: "password", autocomplete: "current-password", maxlength: 128, dir: "ltr", "aria-label": "رمز عبور" });
+  const btn = h("button", { type: "button", class: "btn btn-danger" }, "حذف همیشگی حساب من");
+  btn.onclick = () =>
+    withBusy(btn, out, async () => {
+      if (email.value.trim().toLowerCase() !== me.user.email.toLowerCase()) throw new Error("برای تأیید، ایمیل حساب را دقیقاً وارد کنید.");
+      if (!confirm("حساب و همهٔ گفت‌وگوها، حافظه‌ها، پروژه‌ها و دستیارهای شما برای همیشه حذف می‌شود و قابل بازگشت نیست. ادامه می‌دهید؟")) return;
+      await api("POST", "/me/delete", { confirm_email: email.value.trim(), ...(pass.value ? { password: pass.value } : {}) });
+      clearMe();
+      navigate("#/");
+    });
+  return h(
+    "section",
+    { class: "card stack" },
+    h("h2", {}, "⚠️ حذف حساب"),
+    h("p", { class: "muted small" }, "حساب شما و همهٔ داده‌هایتان (گفت‌وگوها، حافظه، پروژه‌ها، دستیارها، پیوست‌ها) برای همیشه پاک می‌شود. پیش از آن می‌توانید با دکمهٔ «دریافت همهٔ داده‌های من» نسخهٔ پشتیبان بگیرید."),
+    h("label", {}, "ایمیل حساب (برای تأیید)", email),
+    h("label", {}, "رمز عبور (اگر با گوگل وارد شده‌اید خالی بگذارید)", pass),
+    btn,
     out,
   );
 }

@@ -21,5 +21,7 @@ export const ERRORS_FA = {
   invalid_code: "کد واردشده نادرست یا منقضی است.",
   google_unavailable: "ورود با گوگل در حال حاضر پیکربندی نشده است.",
   oauth_failed: "ورود با گوگل ناموفق بود. لطفاً دوباره تلاش کنید یا با کد ایمیل وارد شوید.",
+  confirm_mismatch: "ایمیل واردشده با ایمیل حساب یکی نیست.",
+  owner_cannot_delete: "حساب مالک پلتفرم از اینجا قابل حذف نیست.",
 } as const;
 export type ErrorCode = keyof typeof ERRORS_FA;

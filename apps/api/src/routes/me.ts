@@ -1,8 +1,14 @@
 import { Hono } from "hono";
-import { prefsSchema } from "@rayan/shared";
+import { deleteAccountSchema, prefsSchema } from "@rayan/shared";
 import type { AppEnv } from "../env";
 import { listCustomAssistants } from "../lib/custom-assistants";
 import { parseJson } from "../lib/request";
+import { audit } from "../lib/audit";
+import { deleteAccountData, isOwner } from "../lib/account-delete";
+import { verifyPassword } from "../lib/crypto";
+import { ApiError } from "../lib/errors";
+import { hitRateLimit } from "../lib/ratelimit";
+import { destroySession } from "../lib/session";
 import { requireAuth } from "../middleware/auth";
 import { AI_SERVICE, envAiLimit, getUsage, utcDay } from "../lib/cost";
 import { EXPORT_VERSION, buildExport } from "../lib/export";
@@ -75,4 +81,30 @@ meRoutes.get("/export", requireAuth, async (c) => {
       "x-rayan-export-version": String(EXPORT_VERSION),
     },
   });
+});
+
+/**
+ * «حذف حساب من»: permanent. Needs the email typed again (+ the password for password accounts), is rate-limited,
+ * and is refused for the owner (super_admin) so the platform can never be left without one.
+ */
+meRoutes.post("/delete", requireAuth, async (c) => {
+  const input = await parseJson(c, deleteAccountSchema);
+  const a = c.var.auth!;
+  const now = c.var.deps.now();
+  const rl = await hitRateLimit(c.env.DB, `account-delete:${a.user.id}`, 5, 3600, now);
+  if (!rl.allowed) {
+    c.header("Retry-After", String(rl.retryAfterSec));
+    throw new ApiError(429, "rate_limited");
+  }
+  if (input.confirm_email.toLowerCase() !== a.user.email.toLowerCase()) throw new ApiError(400, "confirm_mismatch");
+  if (await isOwner(c.env.DB, a.user.id)) throw new ApiError(409, "owner_cannot_delete");
+  const row = await c.env.DB.prepare("SELECT password_hash FROM users WHERE id = ?1").bind(a.user.id).first<{ password_hash: string }>();
+  if (!row) throw new ApiError(404, "not_found");
+  if (row.password_hash !== "!google") {
+    if (!input.password || !(await verifyPassword(input.password, row.password_hash))) throw new ApiError(403, "invalid_credentials");
+  }
+  await audit(c, { actor: a.user.id, action: "account.delete", targetType: "user", targetId: a.user.id });
+  await deleteAccountData(c.env.DB, a.user.id, a.user.email);
+  await destroySession(c);
+  return c.json({ ok: true });
 });

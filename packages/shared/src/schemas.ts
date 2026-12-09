@@ -25,6 +25,13 @@ export const loginSchema = z.object({
 });
 export type LoginInput = z.infer<typeof loginSchema>;
 
+/** «حذف حساب من»: the user must retype their email; password accounts also send the password (Google accounts have none). */
+export const deleteAccountSchema = z.object({
+  confirm_email: z.string().trim().min(3).max(254),
+  password: z.string().max(128).optional(),
+});
+export type DeleteAccountInput = z.infer<typeof deleteAccountSchema>;
+
 export const chatMessageSchema = z.object({
   role: z.enum(["user", "assistant"]),
   content: z.string().trim().min(1).max(4000),
