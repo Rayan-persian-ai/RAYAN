@@ -2,6 +2,7 @@
 import type { Me } from "../api";
 import { api, applyTheme, clearMe, setTheme, type Prefs } from "../api";
 import { navigate } from "../nav";
+import { decodeAssistantShare, encodeAssistantShare } from "../assistants";
 import * as local from "../local-llm";
 import { alertBox, date, errorMessage, h, num, withBusy } from "../ui";
 import { makeZip } from "../zip";
@@ -373,7 +374,17 @@ function assistantsSection(): HTMLElement {
           await api("DELETE", `/assistants/custom/${a.id}`).catch((e) => out.replaceChildren(alertBox(errorMessage(e))));
           await load();
         };
-        list.append(h("div", { class: "card-row stack" }, h("div", { class: "row" }, i, n), d, t, h("div", { class: "row" }, save, del)));
+        const share = h("button", { type: "button", class: "btn btn-ghost btn-small", title: "کدی که می‌توانید برای دیگران بفرستید" }, "کپی کد اشتراک");
+        share.onclick = async () => {
+          const code = encodeAssistantShare({ icon: a.icon, name: a.name, desc: a.desc, prompt: a.prompt });
+          try {
+            await navigator.clipboard.writeText(code);
+            out.replaceChildren(alertBox("کد اشتراک کپی شد؛ برای دوستتان بفرستید تا در «وارد کردن از کد» بگذارد.", "ok"));
+          } catch {
+            out.replaceChildren(alertBox("کپی خودکار ممکن نشد؛ این کد را دستی کپی کنید: " + code));
+          }
+        };
+        list.append(h("div", { class: "card-row stack" }, h("div", { class: "row" }, i, n), d, t, h("div", { class: "row" }, save, share, del)));
       }
     } catch (e) {
       out.replaceChildren(alertBox(errorMessage(e)));
@@ -388,6 +399,18 @@ function assistantsSection(): HTMLElement {
       out.replaceChildren(alertBox("دستیار ساخته شد؛ در صفحهٔ خوش‌آمد گفت‌وگو می‌بینیدش.", "ok"));
       await load();
     });
+  const codeIn = h("input", { dir: "ltr", placeholder: "کد اشتراک دستیار (RAYAN-ASSISTANT:…)", "aria-label": "کد اشتراک دستیار" });
+  const fill = h("button", { type: "button", class: "btn btn-small" }, "وارد کردن از کد");
+  fill.onclick = () => {
+    const d = decodeAssistantShare(codeIn.value);
+    if (!d) return void out.replaceChildren(alertBox("این کد معتبر نیست. کد کامل را که با RAYAN-ASSISTANT: شروع می‌شود بچسبانید."));
+    icon.value = d.icon;
+    name.value = d.name;
+    desc.value = d.desc;
+    prompt.value = d.prompt;
+    codeIn.value = "";
+    out.replaceChildren(alertBox("فرم پر شد. دستور را بخوانید و اگر موافقید «ساخت دستیار» را بزنید.", "ok"));
+  };
   void load();
   return h(
     "section",
@@ -395,6 +418,7 @@ function assistantsSection(): HTMLElement {
     h("h2", {}, "🤖 دستیارهای من"),
     h("p", { class: "muted" }, "تا ۸ دستیار با نقش و دستور اختصاصی خودتان بسازید. در صفحهٔ گفت‌وگو کنار دستیارهای آماده دیده می‌شوند و نقششان در تمام آن گفت‌وگو اعمال می‌شود."),
     list,
+    h("div", { class: "row" }, codeIn, fill),
     h("div", { class: "row" }, icon, name),
     desc,
     prompt,
@@ -423,6 +447,7 @@ function deleteAccountSection(me: Me): HTMLElement {
     { class: "card stack" },
     h("h2", {}, "⚠️ حذف حساب"),
     h("p", { class: "muted small" }, "حساب شما و همهٔ داده‌هایتان (گفت‌وگوها، حافظه، پروژه‌ها، دستیارها، پیوست‌ها) برای همیشه پاک می‌شود. پیش از آن می‌توانید با دکمهٔ «دریافت همهٔ داده‌های من» نسخهٔ پشتیبان بگیرید."),
+    h("p", { class: "muted small" }, "یادداشت حریم خصوصی: ایمیل، گفت‌وگوها، حافظه و دستیارهای شما پاک می‌شوند. فقط ردپای حسابرسی امنیتی (شناسهٔ داخلی کاربر، نوع رویداد، زمان و وضعیت؛ بدون ایمیل و بدون متن گفت‌وگو) در یک زنجیرهٔ هش‌دار فقط‌افزودنی می‌ماند تا دستکاری در سوابق قابل تشخیص باشد؛ پس از حذف حساب دیگر به هیچ پروفایلی وصل نیست."),
     h("label", {}, "ایمیل حساب (برای تأیید)", email),
     h("label", {}, "رمز عبور (اگر با گوگل وارد شده‌اید خالی بگذارید)", pass),
     btn,

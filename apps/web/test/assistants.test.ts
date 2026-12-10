@@ -21,3 +21,36 @@ describe("assistants (ready-made roles)", () => {
     expect(assistantToSend(true, null)).toBeUndefined();
   });
 });
+
+import { decodeAssistantShare, encodeAssistantShare, SHARE_PREFIX } from "../src/assistants";
+
+describe("assistant share code", () => {
+  const a = { icon: "🏋️", name: "مربی ورزش", desc: "برنامهٔ تمرین ساده", prompt: "تو مربی ورزشی هستی که برنامهٔ تمرین ساده و ایمن می‌دهی." };
+  it("round-trips Persian text and emoji", () => {
+    const code = encodeAssistantShare(a);
+    expect(code.startsWith(SHARE_PREFIX)).toBe(true);
+    expect(decodeAssistantShare(code)).toEqual(a);
+    expect(decodeAssistantShare("  \n" + code + "\n ")).toEqual(a);
+  });
+  it("rejects garbage, wrong version, short prompt and missing name", () => {
+    expect(decodeAssistantShare("hello")).toBeNull();
+    expect(decodeAssistantShare(SHARE_PREFIX + "!!!")).toBeNull();
+    expect(decodeAssistantShare(SHARE_PREFIX + btoa(JSON.stringify({ v: 2, name: "x", prompt: "0123456789" })))).toBeNull();
+    expect(decodeAssistantShare(encodeAssistantShare({ ...a, prompt: "کوتاه" }))).toBeNull();
+    expect(decodeAssistantShare(encodeAssistantShare({ ...a, name: "  " }))).toBeNull();
+  });
+  it("clamps lengths, strips control/bidi characters and ignores extra fields", () => {
+    const raw = { v: 1, icon: "", name: "ن\u202Eام" + "x".repeat(60), desc: "d".repeat(200), prompt: "p".repeat(900), id: "c_evil", hint: "h" };
+    const code = SHARE_PREFIX + btoa(unescape(encodeURIComponent(JSON.stringify(raw)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const d = decodeAssistantShare(code)!;
+    expect(d.name.length).toBe(30);
+    expect(d.name).not.toContain("\u202E");
+    expect(d.desc.length).toBe(80);
+    expect(d.prompt.length).toBe(400);
+    expect(d.icon).toBe("🤖");
+    expect(Object.keys(d).sort()).toEqual(["desc", "icon", "name", "prompt"]);
+  });
+  it("refuses oversized input", () => {
+    expect(decodeAssistantShare(SHARE_PREFIX + "A".repeat(5000))).toBeNull();
+  });
+});
