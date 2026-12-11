@@ -2,6 +2,7 @@
 import type { Me } from "../api";
 import { api, applyTheme, clearMe, setTheme, type Prefs } from "../api";
 import { navigate } from "../nav";
+import { applyFontSize, FONT_LABELS, loadFontSize } from "../display";
 import { decodeAssistantShare, encodeAssistantShare } from "../assistants";
 import * as local from "../local-llm";
 import { alertBox, date, errorMessage, h, num, withBusy } from "../ui";
@@ -74,7 +75,17 @@ export async function renderSettings(main: HTMLElement, me: Me) {
     };
     themeRow.append(b);
   }
-  const theme = h("section", { class: "card stack" }, h("h2", {}, "پوسته"), themeRow);
+  const curSize = loadFontSize(localStorage);
+  const sizeRow = h("div", { class: "row", role: "group", "aria-label": "اندازهٔ نوشته" });
+  for (const [v, label] of FONT_LABELS) {
+    const b = h("button", { type: "button", class: "btn", "aria-pressed": String(curSize === v) }, label);
+    b.onclick = () => {
+      applyFontSize(v, document.documentElement, localStorage);
+      sizeRow.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    };
+    sizeRow.append(b);
+  }
+  const theme = h("section", { class: "card stack" }, h("h2", {}, "پوسته"), themeRow, h("h3", {}, "اندازهٔ نوشته"), sizeRow, h("p", { class: "muted small" }, "فقط روی همین دستگاه ذخیره می‌شود."));
 
   // offline model
   const offOut = h("div");

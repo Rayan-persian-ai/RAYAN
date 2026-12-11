@@ -26,7 +26,8 @@ html[data-theme="dark"] {
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; background: var(--bg); color: var(--fg); }
-body { line-height: 1.8; font-size: 16px; }
+html { font-size: calc(16px * var(--fs, 1)); }
+body { line-height: 1.8; font-size: 1rem; }
 a { color: var(--primary); text-decoration: none; }
 a:hover { text-decoration: underline; }
 h1 { font-size: 1.6rem; margin: 0 0 1rem; }
@@ -268,3 +269,14 @@ kbd { font-family: ui-monospace, monospace; font-size: .8rem; border: 1px solid 
 .assist-icon-input { max-width: 4.5rem; text-align: center; }
 .role-bar { display: flex; align-items: center; gap: .35rem; flex-wrap: wrap; padding: .3rem 1rem; background: var(--accent-soft); border-top: 1px solid var(--border); font-size: .9rem; }
 .role-bar .icon-btn { margin-inline-start: auto; }
+
+/* search inside a conversation */
+.find-bar { display: flex; align-items: center; gap: .4rem; padding: .35rem 1rem; border-bottom: 1px solid var(--border); background: var(--card); }
+.find-bar input { flex: 1; min-width: 0; }
+.find-bar .find-count { color: var(--muted); font-size: .85rem; white-space: nowrap; }
+.msg.find-hit { outline: 2px dashed var(--border); outline-offset: 4px; border-radius: 12px; }
+.msg.find-current { outline: 2px solid var(--primary); outline-offset: 4px; border-radius: 12px; }
+/* message templates */
+.tpl-list { display: flex; flex-direction: column; gap: .35rem; max-height: 40vh; overflow: auto; margin: .5rem 0; padding: 0; list-style: none; }
+.tpl-item { display: flex; align-items: center; gap: .4rem; border: 1px solid var(--border); border-radius: 10px; padding: .25rem .5rem; }
+.tpl-item .tpl-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
