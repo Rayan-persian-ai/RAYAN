@@ -12,6 +12,9 @@ import { dayGroup, GROUP_LABEL, type DayGroup } from "../history-groups";
 import { loadDraft, saveDraft } from "../drafts";
 import { MIN_QUERY, normalizeFa, searchMessages, stepHit, type Hit } from "../chat-search";
 import { addTemplate, insertTemplate, loadTemplates, removeTemplate } from "../templates";
+import { loadArchive, partitionArchived, pruneArchive, setArchived } from "../archive";
+import { loadSent, mayStep, pushSent, stepSent } from "../input-history";
+import { farFromBottom } from "../scroll-jump";
 import { branchInfo, mergeAtts, stepBranch } from "../branches";
 import { stepVersion, versionInfo } from "../versions";
 import type { Me } from "../api";
@@ -132,6 +135,8 @@ export async function renderChat(main: HTMLElement, me: Me) {
   let busy = false;
   let abort: AbortController | null = null;
   let filter = "";
+  let archivedIds: string[] = loadArchive(localStorage);
+  let showArchived = false;
   let localReady = false;
 
   // ---------- layout ----------
@@ -145,6 +150,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
   const projSel = h("select", { "aria-label": "پروژه", class: "small-select proj-sel", hidden: true, title: "گفت‌وگوهای یک پروژه را ببینید؛ گفت‌وگوی تازه در آن پروژه ساخته می‌شود" }, h("option", { value: "" }, "همهٔ گفت‌وگوها"));
   const newBtn = h("button", { type: "button", class: "btn btn-primary btn-block", title: "Ctrl+Shift+O" }, "＋ گفت‌وگوی جدید");
   const imgSideBtn = h("button", { type: "button", class: "btn btn-ghost btn-block" }, "🎨 ساخت تصویر");
+  const archBtn = h("button", { type: "button", class: "btn btn-ghost btn-small", "aria-pressed": "false", title: "گفت‌وگوهای بایگانی‌شده (فقط در همین مرورگر)" }, "📦 بایگانی");
   const clearAll = h("button", { type: "button", class: "btn btn-ghost btn-small btn-danger" }, "پاک کردن همه");
   const keysBtn = h("button", { type: "button", class: "btn btn-ghost btn-small" }, "میان‌برها");
   const supBtn = h("button", { type: "button", class: "btn btn-ghost btn-small" }, "پشتیبانی");
@@ -159,7 +165,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
     projSel,
     histSearch,
     histList,
-    h("div", { class: "side-foot" }, supBtn, keysBtn, h("a", { class: "btn btn-ghost btn-small", href: "#/settings" }, "تنظیمات"), clearAll),
+    h("div", { class: "side-foot" }, archBtn, supBtn, keysBtn, h("a", { class: "btn btn-ghost btn-small", href: "#/settings" }, "تنظیمات"), clearAll),
   );
   const toggleSide = h("button", { type: "button", class: "btn btn-ghost btn-small", title: "نوار کناری (Ctrl+Shift+S)", "aria-label": "نوار کناری" }, "☰");
   const title = h("h1", { class: "chat-title" }, "گفت‌وگو با رایان");
@@ -207,7 +213,16 @@ export async function renderChat(main: HTMLElement, me: Me) {
   const assistBox = h("div", { class: "assist-box", hidden: true }, h("p", { class: "muted small" }, "یا با یک دستیار آماده شروع کنید"), assistRow);
   welcome.append(assistBox);
   const roleBar = h("div", { class: "role-bar", hidden: true });
-  const scroll = h("div", { class: "scroll" }, welcome, thread);
+  const jumpBtn = h("button", { type: "button", class: "btn btn-ghost btn-small jump-btn", hidden: true, title: "رفتن به آخرین پیام", "aria-label": "رفتن به آخرین پیام" }, "⬇ آخرین پیام");
+  const scroll = h("div", { class: "scroll" }, welcome, thread, jumpBtn);
+  const updateJump = () => {
+    jumpBtn.hidden = !(msgs.length && farFromBottom(scroll.scrollHeight, scroll.scrollTop, scroll.clientHeight));
+  };
+  scroll.addEventListener("scroll", updateJump, { passive: true });
+  jumpBtn.onclick = () => {
+    scroll.scrollTo({ top: scroll.scrollHeight, behavior: "smooth" });
+    jumpBtn.hidden = true;
+  };
 
   const input = h("textarea", { rows: 1, maxlength: 4000, placeholder: "پیام خود را بنویسید…", "aria-label": "پیام" });
   const send = h("button", { type: "submit", class: "btn btn-primary", disabled: true }, "ارسال");
@@ -349,7 +364,28 @@ export async function renderChat(main: HTMLElement, me: Me) {
   const draftKey = () => currentId ?? "new";
   input.addEventListener("input", grow);
   input.addEventListener("input", () => saveDraft(localStorage, draftKey(), input.value));
+  let sent = loadSent(localStorage);
+  let sentIdx = -1; // -1: the text being typed; >=0: a recalled earlier message
+  let typed = "";
   input.addEventListener("keydown", (ev) => {
+    if ((ev.key === "ArrowUp" || ev.key === "ArrowDown") && !ev.isComposing && !ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey) {
+      const dir = ev.key === "ArrowUp" ? "up" : "down";
+      if (mayStep(dir, input.value, input.selectionStart ?? 0, input.selectionEnd ?? 0, sentIdx >= 0)) {
+        const to = stepSent(sent, sentIdx, dir);
+        if (to !== null) {
+          ev.preventDefault();
+          if (sentIdx < 0) typed = input.value;
+          sentIdx = to;
+          input.value = to < 0 ? typed : sent[to]!;
+          const end = dir === "up" ? 0 : input.value.length;
+          input.setSelectionRange(end, end);
+          grow();
+          saveDraft(localStorage, draftKey(), input.value);
+        }
+      }
+      return;
+    }
+    if (ev.key.length === 1 || ev.key === "Backspace" || ev.key === "Delete") sentIdx = -1; // editing a recalled message makes it a normal draft
     if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
       ev.preventDefault();
       form.requestSubmit();
@@ -360,6 +396,9 @@ export async function renderChat(main: HTMLElement, me: Me) {
     const q = input.value.trim();
     if (!q || busy) return;
     saveDraft(localStorage, draftKey(), ""); // sent: the draft is gone
+    sent = pushSent(localStorage, q);
+    sentIdx = -1;
+    typed = "";
     input.value = "";
     grow();
     void ask(q);
@@ -517,6 +556,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
     try {
       const r = await api<{ conversations: Conv[] }>("GET", "/conversations" + (filter ? "?q=" + encodeURIComponent(filter) : ""));
       convs = r.conversations;
+      if (!filter && !S.project) archivedIds = pruneArchive(localStorage, convs.map((c) => c.id)); // complete list: forget deleted chats
     } catch (e) {
       setStatus(errorMessage(e), true);
     }
@@ -524,8 +564,13 @@ export async function renderChat(main: HTMLElement, me: Me) {
   }
   function renderHist() {
     histList.replaceChildren();
-    const shown = S.project ? convs.filter((c) => c.project_id === S.project) : convs;
-    if (!shown.length) histList.append(h("p", { class: "muted small" }, filter ? "نتیجه‌ای پیدا نشد." : "هنوز گفت‌وگویی ندارید."));
+    const inProject = S.project ? convs.filter((c) => c.project_id === S.project) : convs;
+    const parts = partitionArchived(inProject, archivedIds);
+    const shown = showArchived ? parts.archived : parts.active;
+    archBtn.textContent = showArchived ? "← بازگشت" : parts.archived.length ? `📦 بایگانی (${num(parts.archived.length)})` : "📦 بایگانی";
+    archBtn.setAttribute("aria-pressed", String(showArchived));
+    if (showArchived) histList.append(h("p", { class: "hist-sep muted small" }, "📦 بایگانی‌شده (فقط در همین مرورگر)"));
+    if (!shown.length) histList.append(h("p", { class: "muted small" }, showArchived ? "گفت‌وگوی بایگانی‌شده‌ای ندارید." : filter ? "نتیجه‌ای پیدا نشد." : "هنوز گفت‌وگویی ندارید."));
     let sawPinned = false;
     let group: DayGroup | null = null;
     const nowTs = Date.now();
@@ -543,9 +588,10 @@ export async function renderChat(main: HTMLElement, me: Me) {
       }
       const label = h("span", { class: "hist-title" }, c.title);
       const pin = h("button", { type: "button", class: "icon-btn" + (c.pinned_at ? " on" : ""), title: c.pinned_at ? "برداشتن سنجاق" : "سنجاق کردن", "aria-label": c.pinned_at ? "برداشتن سنجاق" : "سنجاق کردن", "aria-pressed": String(!!c.pinned_at) }, "📌");
+      const arch = h("button", { type: "button", class: "icon-btn", title: showArchived ? "بیرون آوردن از بایگانی" : "بایگانی", "aria-label": showArchived ? "بیرون آوردن از بایگانی" : "بایگانی" }, showArchived ? "📤" : "📦");
       const rn = h("button", { type: "button", class: "icon-btn", title: "تغییر نام", "aria-label": "تغییر نام" }, "✎");
       const del = h("button", { type: "button", class: "icon-btn", title: "حذف", "aria-label": "حذف" }, "🗑");
-      const item = h("div", { class: "hist-item" + (c.id === currentId ? " active" : ""), role: "button", tabindex: 0 }, label, pin, rn, del);
+      const item = h("div", { class: "hist-item" + (c.id === currentId ? " active" : ""), role: "button", tabindex: 0 }, label, pin, arch, rn, del);
       item.onclick = () => {
         if (!busy) void openChat(c.id);
         if (isMobile()) shell.classList.add("side-closed");
@@ -561,6 +607,12 @@ export async function renderChat(main: HTMLElement, me: Me) {
         } catch (er) {
           setStatus(errorMessage(er), true);
         }
+      };
+      arch.onclick = (e) => {
+        e.stopPropagation();
+        archivedIds = setArchived(localStorage, c.id, !showArchived);
+        setStatus(showArchived ? "از بایگانی بیرون آمد." : "بایگانی شد؛ از دکمهٔ «📦 بایگانی» پایین نوار کناری برمی‌گردد (فقط در همین مرورگر).");
+        renderHist();
       };
       rn.onclick = (e) => {
         e.stopPropagation();
@@ -595,6 +647,10 @@ export async function renderChat(main: HTMLElement, me: Me) {
       histList.append(item);
     }
   }
+  archBtn.onclick = () => {
+    showArchived = !showArchived;
+    renderHist();
+  };
   clearAll.onclick = async () => {
     if (!confirm("همهٔ گفت‌وگوهای شما برای همیشه حذف شود؟")) return;
     await api("DELETE", "/conversations").catch((er) => setStatus(errorMessage(er), true));
@@ -609,6 +665,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
     findBtn.hidden = !msgs.length;
     if (!msgs.length) closeFind();
     welcome.hidden = !!msgs.length;
+    updateJump();
     const role = roleOf(msgs, assistants);
     roleTag.hidden = !role;
     roleTag.textContent = role ? `${role.icon} ${role.name}` : "";
@@ -649,6 +706,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
     thread.replaceChildren();
     msgs.forEach((m, i) => thread.append(m.role === "user" ? userEl(m) : botEl(m, { isLast: i === msgs.length - 1 })));
     scroll.scrollTop = scroll.scrollHeight;
+    updateJump();
   }
   function userEl(m: Msg) {
     const bubble = h("div", { class: "bubble", dir: "auto" }, m.content);
