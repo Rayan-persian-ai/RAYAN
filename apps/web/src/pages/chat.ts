@@ -15,6 +15,8 @@ import { addTemplate, insertTemplate, loadTemplates, removeTemplate } from "../t
 import { loadArchive, partitionArchived, pruneArchive, setArchived } from "../archive";
 import { loadSent, mayStep, pushSent, stepSent } from "../input-history";
 import { farFromBottom } from "../scroll-jump";
+import { composeStats } from "../compose-stats";
+import { loadSendKey, shouldSend } from "../send-key";
 import { branchInfo, mergeAtts, stepBranch } from "../branches";
 import { stepVersion, versionInfo } from "../versions";
 import type { Me } from "../api";
@@ -99,7 +101,7 @@ const SHORTCUTS: [string, string][] = [
   ["Ctrl + Shift + E", "خروجی Markdown گفت‌وگو"],
   ["Ctrl + Shift + F", "جست‌وجو در همین گفت‌وگو (Enter بعدی · Shift+Enter قبلی)"],
   ["/", "رفتن به کادر پیام"],
-  ["Enter · Shift + Enter", "ارسال · خط جدید"],
+  ["Enter · Shift + Enter", "ارسال · خط جدید (در تنظیمات می‌توانید Ctrl+Enter را برای ارسال بگذارید)"],
   ["Esc", "توقف پاسخ / بستن پنجره"],
   ["?", "نمایش میان‌برها"],
 ];
@@ -254,6 +256,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
   for (const e of EMOJI) emojiPanel.append(h("button", { type: "button" }, e));
   const micBtn = SpeechRec ? h("button", { type: "button", class: "icon-btn", "aria-label": "ورودی صوتی", title: "گفتن به‌جای نوشتن" }, "🎤") : null;
   const usage = h("small", { class: "muted" });
+  const counter = h("small", { class: "composer-count muted", "aria-live": "polite" });
   const form = h(
     "form",
     { class: "composer" },
@@ -261,6 +264,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
     attachRow,
     input,
     fileInput,
+    counter,
     h("div", { class: "composer-bar" }, h("div", { class: "row" }, tSearch, tDeep, tImage, imgSize, engineSel, modelSel), h("div", { class: "row" }, attachBtn, tplBtn, emojiBtn, micBtn, send, stop)),
   );
   const disclaimer = h("p", { class: "disclaimer muted" }, "رایان ممکن است اشتباه کند؛ اطلاعات مهم را بررسی کنید.", " ", usage);
@@ -360,6 +364,9 @@ export async function renderChat(main: HTMLElement, me: Me) {
     input.style.height = "auto";
     input.style.height = Math.min(input.scrollHeight, 220) + "px";
     send.disabled = !input.value.trim() || busy;
+    const st = composeStats(input.value);
+    counter.textContent = st.label;
+    counter.dataset.level = st.level;
   };
   const draftKey = () => currentId ?? "new";
   input.addEventListener("input", grow);
@@ -386,7 +393,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
       return;
     }
     if (ev.key.length === 1 || ev.key === "Backspace" || ev.key === "Delete") sentIdx = -1; // editing a recalled message makes it a normal draft
-    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+    if (shouldSend(loadSendKey(localStorage), ev)) {
       ev.preventDefault();
       form.requestSubmit();
     }

@@ -3,6 +3,8 @@ import type { Me } from "../api";
 import { api, applyTheme, clearMe, setTheme, type Prefs } from "../api";
 import { navigate } from "../nav";
 import { applyFontSize, FONT_LABELS, loadFontSize } from "../display";
+import { applyA11y, CONTRAST_LABELS, loadA11y, MOTION_LABELS } from "../a11y";
+import { loadSendKey, saveSendKey, SEND_KEY_LABELS } from "../send-key";
 import { decodeAssistantShare, encodeAssistantShare } from "../assistants";
 import * as local from "../local-llm";
 import { alertBox, date, errorMessage, h, num, withBusy } from "../ui";
@@ -85,7 +87,43 @@ export async function renderSettings(main: HTMLElement, me: Me) {
     };
     sizeRow.append(b);
   }
-  const theme = h("section", { class: "card stack" }, h("h2", {}, "پوسته"), themeRow, h("h3", {}, "اندازهٔ نوشته"), sizeRow, h("p", { class: "muted small" }, "فقط روی همین دستگاه ذخیره می‌شود."));
+  let a11y = loadA11y(localStorage);
+  const a11yRow = <K extends "contrast" | "motion">(key: K, labels: [string, string][], label: string) => {
+    const row = h("div", { class: "row", role: "group", "aria-label": label });
+    for (const [v, text] of labels) {
+      const b = h("button", { type: "button", class: "btn", "aria-pressed": String(a11y[key] === v) }, text);
+      b.onclick = () => {
+        a11y = applyA11y({ ...a11y, [key]: v }, document.documentElement, localStorage);
+        row.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      };
+      row.append(b);
+    }
+    return row;
+  };
+  const curSend = loadSendKey(localStorage);
+  const sendRow = h("div", { class: "row", role: "group", "aria-label": "کلید ارسال" });
+  for (const [v, text] of SEND_KEY_LABELS) {
+    const b = h("button", { type: "button", class: "btn", "aria-pressed": String(curSend === v) }, text);
+    b.onclick = () => {
+      saveSendKey(v, localStorage);
+      sendRow.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    };
+    sendRow.append(b);
+  }
+  const theme = h(
+    "section",
+    { class: "card stack" },
+    h("h2", {}, "پوسته"),
+    themeRow,
+    h("h3", {}, "اندازهٔ نوشته"),
+    sizeRow,
+    h("h3", {}, "دسترس‌پذیری"),
+    a11yRow("contrast", CONTRAST_LABELS, "کنتراست"),
+    a11yRow("motion", MOTION_LABELS, "حرکت و انیمیشن"),
+    h("h3", {}, "کلید ارسال پیام"),
+    sendRow,
+    h("p", { class: "muted small" }, "فقط روی همین دستگاه ذخیره می‌شود."),
+  );
 
   // offline model
   const offOut = h("div");
