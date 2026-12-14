@@ -16,6 +16,9 @@ import { loadArchive, partitionArchived, pruneArchive, setArchived } from "../ar
 import { loadSent, mayStep, pushSent, stepSent } from "../input-history";
 import { farFromBottom } from "../scroll-jump";
 import { composeStats } from "../compose-stats";
+import { isBookmarked, loadBookmarks, pruneBookmarks, removeBookmark, toggleBookmark } from "../bookmarks";
+import { insertQuote, quoteBlock } from "../quote";
+import { statsLabel, threadStats } from "../thread-stats";
 import { loadSendKey, shouldSend } from "../send-key";
 import { branchInfo, mergeAtts, stepBranch } from "../branches";
 import { stepVersion, versionInfo } from "../versions";
@@ -100,6 +103,7 @@ const SHORTCUTS: [string, string][] = [
   ["Ctrl + Shift + C", "کپی آخرین پاسخ"],
   ["Ctrl + Shift + E", "خروجی Markdown گفت‌وگو"],
   ["Ctrl + Shift + F", "جست‌وجو در همین گفت‌وگو (Enter بعدی · Shift+Enter قبلی)"],
+  ["❝ · ⭐", "زیر هر پاسخ: نقل‌قول متن انتخاب‌شده در کادر پیام · نشانک‌کردن پاسخ"],
   ["/", "رفتن به کادر پیام"],
   ["Enter · Shift + Enter", "ارسال · خط جدید (در تنظیمات می‌توانید Ctrl+Enter را برای ارسال بگذارید)"],
   ["Esc", "توقف پاسخ / بستن پنجره"],
@@ -153,6 +157,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
   const newBtn = h("button", { type: "button", class: "btn btn-primary btn-block", title: "Ctrl+Shift+O" }, "＋ گفت‌وگوی جدید");
   const imgSideBtn = h("button", { type: "button", class: "btn btn-ghost btn-block" }, "🎨 ساخت تصویر");
   const archBtn = h("button", { type: "button", class: "btn btn-ghost btn-small", "aria-pressed": "false", title: "گفت‌وگوهای بایگانی‌شده (فقط در همین مرورگر)" }, "📦 بایگانی");
+  const bmBtn = h("button", { type: "button", class: "btn btn-ghost btn-small", title: "پاسخ‌های نشانک‌شده (فقط در همین مرورگر)" }, "⭐ نشانک‌ها");
   const clearAll = h("button", { type: "button", class: "btn btn-ghost btn-small btn-danger" }, "پاک کردن همه");
   const keysBtn = h("button", { type: "button", class: "btn btn-ghost btn-small" }, "میان‌برها");
   const supBtn = h("button", { type: "button", class: "btn btn-ghost btn-small" }, "پشتیبانی");
@@ -167,15 +172,16 @@ export async function renderChat(main: HTMLElement, me: Me) {
     projSel,
     histSearch,
     histList,
-    h("div", { class: "side-foot" }, archBtn, supBtn, keysBtn, h("a", { class: "btn btn-ghost btn-small", href: "#/settings" }, "تنظیمات"), clearAll),
+    h("div", { class: "side-foot" }, archBtn, bmBtn, supBtn, keysBtn, h("a", { class: "btn btn-ghost btn-small", href: "#/settings" }, "تنظیمات"), clearAll),
   );
   const toggleSide = h("button", { type: "button", class: "btn btn-ghost btn-small", title: "نوار کناری (Ctrl+Shift+S)", "aria-label": "نوار کناری" }, "☰");
   const title = h("h1", { class: "chat-title" }, "گفت‌وگو با رایان");
   const roleTag = h("span", { class: "badge", hidden: true });
+  const statsTag = h("span", { class: "meta-tag stats-tag", hidden: true, title: "آمار این گفت‌وگو (پیام‌ها، واژه‌ها، زمان تقریبی مطالعه)" });
   const shareBtn = h("button", { type: "button", class: "btn btn-ghost btn-small", hidden: true }, "اشتراک‌گذاری");
   const exportBtn = h("button", { type: "button", class: "btn btn-ghost btn-small", hidden: true, title: "Ctrl+Shift+E" }, "خروجی Markdown");
   const findBtn = h("button", { type: "button", class: "btn btn-ghost btn-small", hidden: true, title: "جست‌وجو در همین گفت‌وگو (Ctrl+Shift+F)", "aria-label": "جست‌وجو در گفت‌وگو" }, "🔍");
-  const top = h("div", { class: "chat-top" }, toggleSide, title, roleTag, h("div", { class: "row" }, findBtn, shareBtn, exportBtn));
+  const top = h("div", { class: "chat-top" }, toggleSide, title, roleTag, statsTag, h("div", { class: "row" }, findBtn, shareBtn, exportBtn));
   const findInput = h("input", { type: "search", maxlength: 100, placeholder: "جست‌وجو در پیام‌های این گفت‌وگو…", "aria-label": "جست‌وجو در گفت‌وگو" });
   const findCount = h("span", { class: "find-count", role: "status", "aria-live": "polite" });
   const findPrev = h("button", { type: "button", class: "icon-btn", title: "نتیجهٔ قبلی", "aria-label": "نتیجهٔ قبلی" }, "›");
@@ -563,7 +569,10 @@ export async function renderChat(main: HTMLElement, me: Me) {
     try {
       const r = await api<{ conversations: Conv[] }>("GET", "/conversations" + (filter ? "?q=" + encodeURIComponent(filter) : ""));
       convs = r.conversations;
-      if (!filter && !S.project) archivedIds = pruneArchive(localStorage, convs.map((c) => c.id)); // complete list: forget deleted chats
+      if (!filter && !S.project) {
+        archivedIds = pruneArchive(localStorage, convs.map((c) => c.id)); // complete list: forget deleted chats
+        pruneBookmarks(localStorage, convs.map((c) => c.id));
+      }
     } catch (e) {
       setStatus(errorMessage(e), true);
     }
@@ -670,6 +679,8 @@ export async function renderChat(main: HTMLElement, me: Me) {
     title.textContent = c?.title ?? "گفت‌وگو با رایان";
     shareBtn.hidden = exportBtn.hidden = !(currentId && msgs.length);
     findBtn.hidden = !msgs.length;
+    statsTag.textContent = statsLabel(threadStats(msgs));
+    statsTag.hidden = !statsTag.textContent;
     if (!msgs.length) closeFind();
     welcome.hidden = !!msgs.length;
     updateJump();
@@ -793,6 +804,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
 
   function botEl(m: Msg, o: { live?: boolean; pending?: string; isLast?: boolean } = {}) {
     const el = h("div", { class: "msg bot" });
+    if (/^[\w-]+$/.test(m.id)) el.dataset.mid = m.id;
     paintBot(el, m, o);
     return el;
   }
@@ -824,6 +836,28 @@ export async function renderChat(main: HTMLElement, me: Me) {
     const copy = h("button", { type: "button", class: "icon-btn", title: "کپی", "aria-label": "کپی" }, "⧉");
     copy.onclick = () => void navigator.clipboard?.writeText(m.content).then(() => flash(copy, "✓"));
     acts.append(copy);
+    const quote = h("button", { type: "button", class: "icon-btn", title: "نقل‌قول در کادر پیام (متن انتخاب‌شده، وگرنه کل پاسخ)", "aria-label": "نقل‌قول" }, "❝");
+    quote.onclick = () => {
+      const sel = window.getSelection();
+      const picked = sel && !sel.isCollapsed && sel.anchorNode && el.contains(sel.anchorNode) && el.contains(sel.focusNode) ? sel.toString() : "";
+      const q = quoteBlock(picked.trim() ? picked : plainText(m.content));
+      if (!q) return;
+      input.value = insertQuote(input.value, q);
+      input.dispatchEvent(new Event("input"));
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    };
+    acts.append(quote);
+    if (!m.id.startsWith("tmp-") && currentId) {
+      const bm = h("button", { type: "button", class: "icon-btn", title: "نشانک‌کردن این پاسخ", "aria-label": "نشانک", "aria-pressed": String(isBookmarked(localStorage, m.id)) }, "⭐");
+      bm.onclick = () => {
+        const r = toggleBookmark(localStorage, { id: m.id, conv: currentId!, title: title.textContent ?? "", text: plainText(m.content) });
+        if (!r.ok) return setStatus(r.error, true);
+        bm.setAttribute("aria-pressed", String(r.on));
+        setStatus(r.on ? "نشانک شد." : "نشانک برداشته شد.");
+      };
+      acts.append(bm);
+    }
     if ("speechSynthesis" in window && !img) {
       const tts = h("button", { type: "button", class: "icon-btn", title: "خواندن پاسخ با صدا", "aria-label": "خواندن با صدا" }, "🔊");
       tts.onclick = () => {
@@ -1171,6 +1205,43 @@ export async function renderChat(main: HTMLElement, me: Me) {
     tplDlg.showModal();
   };
 
+  // ---------- bookmarks ----------
+  const bmList = h("ul", { class: "tpl-list" });
+  function paintBookmarks() {
+    const list = loadBookmarks(localStorage);
+    bmList.replaceChildren(
+      ...(list.length
+        ? list.map((b) => {
+            const open = h("button", { type: "button", class: "btn btn-small btn-primary" }, "باز کردن");
+            open.onclick = async () => {
+              bmDlg.close();
+              if (isMobile()) shell.classList.add("side-closed");
+              await openChat(b.conv);
+              thread.querySelector(`[data-mid="${b.id}"]`)?.scrollIntoView({ block: "center" });
+            };
+            const del = h("button", { type: "button", class: "icon-btn", title: "برداشتن نشانک", "aria-label": "برداشتن نشانک" }, "🗑");
+            del.onclick = () => {
+              removeBookmark(localStorage, b.id);
+              paintBookmarks();
+            };
+            return h("li", { class: "tpl-item" }, h("span", { class: "tpl-title", dir: "auto", title: b.snippet }, (b.title ? b.title + " — " : "") + b.snippet), open, del);
+          })
+        : [h("li", { class: "muted small" }, "هنوز نشانکی ندارید. زیر هر پاسخ روی ⭐ بزنید.")]),
+    );
+  }
+  const bmDlg = h(
+    "dialog",
+    { class: "dlg" },
+    h("h3", {}, "نشانک‌ها"),
+    h("p", { class: "muted small" }, "نشانک‌ها فقط در همین مرورگر ذخیره می‌شوند (تا ۱۰۰ پاسخ) و به سرور فرستاده نمی‌شوند."),
+    bmList,
+    h("button", { type: "button", class: "btn", onclick: () => bmDlg.close() }, "بستن"),
+  );
+  bmBtn.onclick = () => {
+    paintBookmarks();
+    bmDlg.showModal();
+  };
+
   const keysDlg = h(
     "dialog",
     { class: "dlg" },
@@ -1224,7 +1295,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
       supSend.disabled = false;
     }
   };
-  main.append(shareDlg, keysDlg, supDlg, tplDlg);
+  main.append(shareDlg, keysDlg, supDlg, tplDlg, bmDlg);
   for (const d of [shareDlg, keysDlg, supDlg, preview]) d.addEventListener("click", (e) => e.target === d && d.close());
 
   // ---------- asking ----------
