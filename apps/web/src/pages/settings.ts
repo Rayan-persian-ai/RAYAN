@@ -4,6 +4,8 @@ import { api, applyTheme, clearMe, setTheme, type Prefs } from "../api";
 import { navigate } from "../nav";
 import { applyFontSize, FONT_LABELS, loadFontSize } from "../display";
 import { applyA11y, CONTRAST_LABELS, loadA11y, MOTION_LABELS } from "../a11y";
+import { applyReadWidth, loadReadWidth, READ_WIDTH_LABELS } from "../read-width";
+import { loadResumeEnabled, saveResumeEnabled } from "../last-conv";
 import { loadSendKey, saveSendKey, SEND_KEY_LABELS } from "../send-key";
 import { decodeAssistantShare, encodeAssistantShare } from "../assistants";
 import * as local from "../local-llm";
@@ -87,6 +89,20 @@ export async function renderSettings(main: HTMLElement, me: Me) {
     };
     sizeRow.append(b);
   }
+  const curWidth = loadReadWidth(localStorage);
+  const widthRow = h("div", { class: "row", role: "group", "aria-label": "عرض خوانایی گفت‌وگو" });
+  for (const [v, label] of READ_WIDTH_LABELS) {
+    const b = h("button", { type: "button", class: "btn", "aria-pressed": String(curWidth === v) }, label);
+    b.onclick = () => {
+      applyReadWidth(v, document.documentElement, localStorage);
+      widthRow.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    };
+    widthRow.append(b);
+  }
+  const resumeBox = h("input", { type: "checkbox", id: "resume-last" }) as HTMLInputElement;
+  resumeBox.checked = loadResumeEnabled(localStorage);
+  resumeBox.onchange = () => saveResumeEnabled(localStorage, resumeBox.checked);
+  const resumeRow = h("label", { class: "row", for: "resume-last" }, resumeBox, h("span", {}, "هنگام ورود، آخرین گفت‌وگو را باز کن"));
   let a11y = loadA11y(localStorage);
   const a11yRow = <K extends "contrast" | "motion">(key: K, labels: [string, string][], label: string) => {
     const row = h("div", { class: "row", role: "group", "aria-label": label });
@@ -117,6 +133,10 @@ export async function renderSettings(main: HTMLElement, me: Me) {
     themeRow,
     h("h3", {}, "اندازهٔ نوشته"),
     sizeRow,
+    h("h3", {}, "عرض خوانایی گفت‌وگو"),
+    widthRow,
+    h("h3", {}, "شروع"),
+    resumeRow,
     h("h3", {}, "دسترس‌پذیری"),
     a11yRow("contrast", CONTRAST_LABELS, "کنتراست"),
     a11yRow("motion", MOTION_LABELS, "حرکت و انیمیشن"),

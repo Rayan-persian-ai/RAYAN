@@ -18,6 +18,8 @@ import { farFromBottom } from "../scroll-jump";
 import { composeStats } from "../compose-stats";
 import { isBookmarked, loadBookmarks, pruneBookmarks, removeBookmark, toggleBookmark } from "../bookmarks";
 import { insertQuote, quoteBlock } from "../quote";
+import { filterTemplates, slashQuery, stepIndex } from "../slash";
+import { rememberConv, resumeTarget } from "../last-conv";
 import { statsLabel, threadStats } from "../thread-stats";
 import { loadSendKey, shouldSend } from "../send-key";
 import { branchInfo, mergeAtts, stepBranch } from "../branches";
@@ -263,9 +265,11 @@ export async function renderChat(main: HTMLElement, me: Me) {
   const micBtn = SpeechRec ? h("button", { type: "button", class: "icon-btn", "aria-label": "ورودی صوتی", title: "گفتن به‌جای نوشتن" }, "🎤") : null;
   const usage = h("small", { class: "muted" });
   const counter = h("small", { class: "composer-count muted", "aria-live": "polite" });
+  const slashMenu = h("ul", { class: "slash-menu", role: "listbox", "aria-label": "قالب‌های پیام", hidden: true });
   const form = h(
     "form",
     { class: "composer" },
+    slashMenu,
     emojiPanel,
     attachRow,
     input,
@@ -377,6 +381,62 @@ export async function renderChat(main: HTMLElement, me: Me) {
   const draftKey = () => currentId ?? "new";
   input.addEventListener("input", grow);
   input.addEventListener("input", () => saveDraft(localStorage, draftKey(), input.value));
+  // «/» menu: a leading slash lists matching message templates (device-only templates)
+  let slashItems: ReturnType<typeof loadTemplates> = [];
+  let slashSel = -1;
+  const closeSlash = () => {
+    slashItems = [];
+    slashSel = -1;
+    slashMenu.hidden = true;
+    slashMenu.replaceChildren();
+  };
+  const pickSlash = (i: number) => {
+    const t = slashItems[i];
+    if (!t) return;
+    closeSlash();
+    input.value = t.text;
+    input.dispatchEvent(new Event("input"));
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  };
+  const paintSlash = () => {
+    slashMenu.replaceChildren(
+      ...slashItems.map((t, i) => {
+        const li = h("li", { role: "option", "aria-selected": String(i === slashSel) }, h("span", { class: "slash-title", dir: "auto" }, t.title), h("span", { class: "slash-hint", dir: "auto" }, t.text.replace(/\s+/g, " ").slice(0, 60)));
+        li.onmousedown = (e) => {
+          e.preventDefault(); // keep focus in the box
+          pickSlash(i);
+        };
+        return li;
+      }),
+    );
+    slashMenu.hidden = !slashItems.length;
+  };
+  input.addEventListener("input", () => {
+    const q = slashQuery(input.value, input.selectionStart ?? input.value.length);
+    if (q === null) return closeSlash();
+    slashItems = filterTemplates(loadTemplates(localStorage), q);
+    slashSel = slashItems.length ? 0 : -1;
+    paintSlash();
+  });
+  input.addEventListener("blur", closeSlash);
+  input.addEventListener("keydown", (ev) => {
+    if (slashMenu.hidden || ev.isComposing) return;
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      slashSel = stepIndex(slashSel, ev.key === "ArrowDown" ? 1 : -1, slashItems.length);
+      paintSlash();
+    } else if ((ev.key === "Enter" || ev.key === "Tab") && !ev.shiftKey && slashSel >= 0) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      pickSlash(slashSel);
+    } else if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      closeSlash();
+    }
+  });
   let sent = loadSent(localStorage);
   let sentIdx = -1; // -1: the text being typed; >=0: a recalled earlier message
   let typed = "";
@@ -693,6 +753,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
     abort?.abort();
     if (!id || id !== currentId) pickAssistant(null);
     currentId = id;
+    rememberConv(localStorage, id);
     msgs = [];
     input.value = loadDraft(localStorage, draftKey()); // unsent text of that conversation comes back
     grow();
@@ -1512,7 +1573,8 @@ export async function renderChat(main: HTMLElement, me: Me) {
   input.disabled = true;
   await loadConvs();
   const m = location.hash.match(/^#\/chat\/([\w-]+)/);
-  await openChat(m ? m[1]! : null);
+  const resume = !filter && !S.project ? resumeTarget(localStorage, m ? m[1]! : null, convs.map((c) => c.id)) : null;
+  await openChat(m ? m[1]! : resume);
   input.disabled = false;
   input.focus();
 }
