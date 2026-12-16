@@ -6,6 +6,9 @@ import { applyFontSize, FONT_LABELS, loadFontSize } from "../display";
 import { applyA11y, CONTRAST_LABELS, loadA11y, MOTION_LABELS } from "../a11y";
 import { applyReadWidth, loadReadWidth, READ_WIDTH_LABELS } from "../read-width";
 import { loadResumeEnabled, saveResumeEnabled } from "../last-conv";
+import { applyDensity, DENSITY_LABELS, loadDensity } from "../density";
+import { applyCodeWrap, CODE_WRAP_LABELS, loadCodeWrap } from "../code-wrap";
+import { CATEGORY_LABELS, clearLocalData, summarizeLocalData, type Category } from "../local-data";
 import { loadSendKey, saveSendKey, SEND_KEY_LABELS } from "../send-key";
 import { decodeAssistantShare, encodeAssistantShare } from "../assistants";
 import * as local from "../local-llm";
@@ -99,6 +102,26 @@ export async function renderSettings(main: HTMLElement, me: Me) {
     };
     widthRow.append(b);
   }
+  const curDensity = loadDensity(localStorage);
+  const densityRow = h("div", { class: "row", role: "group", "aria-label": "فشردگی پیام‌ها" });
+  for (const [v, label] of DENSITY_LABELS) {
+    const b = h("button", { type: "button", class: "btn", "aria-pressed": String(curDensity === v) }, label);
+    b.onclick = () => {
+      applyDensity(v, document.documentElement, localStorage);
+      densityRow.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    };
+    densityRow.append(b);
+  }
+  const curWrap = loadCodeWrap(localStorage);
+  const wrapRow = h("div", { class: "row", role: "group", "aria-label": "خط‌های بلند کد" });
+  for (const [v, label] of CODE_WRAP_LABELS) {
+    const b = h("button", { type: "button", class: "btn", "aria-pressed": String(curWrap === v) }, label);
+    b.onclick = () => {
+      applyCodeWrap(v, document.documentElement, localStorage);
+      wrapRow.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    };
+    wrapRow.append(b);
+  }
   const resumeBox = h("input", { type: "checkbox", id: "resume-last" }) as HTMLInputElement;
   resumeBox.checked = loadResumeEnabled(localStorage);
   resumeBox.onchange = () => saveResumeEnabled(localStorage, resumeBox.checked);
@@ -135,6 +158,10 @@ export async function renderSettings(main: HTMLElement, me: Me) {
     sizeRow,
     h("h3", {}, "عرض خوانایی گفت‌وگو"),
     widthRow,
+    h("h3", {}, "فشردگی پیام‌ها"),
+    densityRow,
+    h("h3", {}, "خط‌های بلند در بلوک کد"),
+    wrapRow,
     h("h3", {}, "شروع"),
     resumeRow,
     h("h3", {}, "دسترس‌پذیری"),
@@ -289,7 +316,7 @@ export async function renderSettings(main: HTMLElement, me: Me) {
   }
   const data = h("section", { class: "card stack" }, h("h2", {}, "مصرف و داده‌های من"), h("p", { class: "muted" }, me.user.email), stats, quotaBox, h("div", { class: "row" }, exp, expJson, delAll), dataOut);
 
-  out.append(persona, memorySection(), assistantsSection(), projectsSection(), theme, offline, data, deleteAccountSection(me));
+  out.append(persona, memorySection(), assistantsSection(), projectsSection(), theme, offline, data, localDataSection(), deleteAccountSection(me));
   applyTheme();
 }
 
@@ -498,6 +525,49 @@ function assistantsSection(): HTMLElement {
 
 
 // ---------- delete my account (permanent; email retyped + password for password accounts) ----------
+/** «داده‌های این مرورگر»: counts what is kept in localStorage and lets the user wipe chosen groups (the server account is untouched). */
+function localDataSection(): HTMLElement {
+  const list = h("div", { class: "stack" });
+  const note = h("p", { class: "muted small", role: "status" });
+  const boxes = new Map<Category, HTMLInputElement>();
+  const refresh = () => {
+    const counts = summarizeLocalData(localStorage);
+    for (const [cat, label] of CATEGORY_LABELS) {
+      const box = boxes.get(cat);
+      if (box) box.nextElementSibling!.textContent = `${label} (${num(counts[cat])})`;
+    }
+  };
+  for (const [cat, label] of CATEGORY_LABELS) {
+    const box = h("input", { type: "checkbox", id: "ld-" + cat }) as HTMLInputElement;
+    boxes.set(cat, box);
+    list.append(h("label", { class: "row", for: "ld-" + cat }, box, h("span", {}, label)));
+  }
+  const btn = h("button", { type: "button", class: "btn btn-danger" }, "پاک کردن موارد انتخاب‌شده");
+  btn.onclick = () => {
+    const chosen = [...boxes].filter(([, b]) => b.checked).map(([c]) => c);
+    if (!chosen.length) {
+      note.textContent = "ابتدا دست‌کم یک مورد را انتخاب کنید.";
+      return;
+    }
+    if (!confirm("موارد انتخاب‌شده فقط از همین مرورگر پاک می‌شوند و بازگشت ندارند. ادامه می‌دهید؟")) return;
+    const n = clearLocalData(localStorage, chosen);
+    note.textContent = `${num(n)} مورد از این مرورگر پاک شد.` + (chosen.includes("prefs") ? " صفحه دوباره بارگذاری می‌شود…" : "");
+    boxes.forEach((b) => (b.checked = false));
+    refresh();
+    if (chosen.includes("prefs")) setTimeout(() => location.reload(), 900);
+  };
+  refresh();
+  return h(
+    "section",
+    { class: "card stack" },
+    h("h2", {}, "🧹 داده‌های این مرورگر"),
+    h("p", { class: "muted small" }, "پیش‌نویس‌ها، نشانک‌ها، بایگانی و تنظیمات ظاهر فقط روی همین دستگاه ذخیره می‌شوند. با این بخش می‌توانید آن‌ها را پاک کنید؛ حساب و گفت‌وگوهای شما در سرور دست‌نخورده می‌ماند و مدل آفلاین دانلودشده هم پاک نمی‌شود."),
+    list,
+    h("div", { class: "row" }, btn),
+    note,
+  );
+}
+
 function deleteAccountSection(me: Me): HTMLElement {
   const out = h("div");
   const email = h("input", { type: "email", autocomplete: "off", placeholder: me.user.email, dir: "ltr", "aria-label": "ایمیل حساب برای تأیید" });

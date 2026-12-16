@@ -155,7 +155,7 @@ body:has(.chat-shell) .announce ~ main .chat-shell { height: calc(100dvh - 104px
 .welcome { text-align: center; padding: 8vh 1rem 1rem; }
 .welcome-orb { animation: float 4s ease-in-out infinite; filter: drop-shadow(0 10px 24px rgba(30,136,255,.35)); }
 .welcome-chips { justify-content: center; margin-top: 1rem; gap: .5rem; }
-.thread { max-width: var(--thread-w, 820px); margin: 0 auto; display: flex; flex-direction: column; gap: 1rem; }
+.thread { max-width: var(--thread-w, 820px); margin: 0 auto; display: flex; flex-direction: column; gap: var(--thread-gap, 1rem); }
 .msg.user { align-self: flex-start; max-width: 85%; display: flex; gap: .25rem; align-items: flex-start; }
 .msg.user .bubble { background: var(--accent-soft); border: 1px solid var(--border); padding: .55rem .9rem; border-radius: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg.user .edit-btn { opacity: 0; }
@@ -305,3 +305,9 @@ html[data-motion="reduce"] *, html[data-motion="reduce"] *::before, html[data-mo
 .slash-menu li[aria-selected="true"], .slash-menu li:hover { background: var(--accent-soft); }
 .slash-menu .slash-title { font-weight: 600; white-space: nowrap; }
 .slash-menu .slash-hint { color: var(--muted); font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+/* message density and code wrapping (device-only settings) */
+html[data-density="compact"] .content p { margin: .2rem 0; }
+html[data-density="compact"] .msg.user .bubble { padding: .35rem .7rem; }
+html[data-density="compact"] .code-block { margin: .35rem 0; }
+html[data-codewrap="wrap"] .code-block pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: hidden; }

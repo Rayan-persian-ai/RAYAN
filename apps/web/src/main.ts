@@ -5,6 +5,8 @@ import "./styles.css";
 import { api, applyTheme, can, clearMe, getMe, type Me } from "./api";
 import { applyFontSize, loadFontSize } from "./display";
 import { applyReadWidth, loadReadWidth } from "./read-width";
+import { applyDensity, loadDensity } from "./density";
+import { applyCodeWrap, loadCodeWrap } from "./code-wrap";
 import { applyA11y, loadA11y } from "./a11y";
 import { renderAdmin } from "./pages/admin";
 import { renderAuth } from "./pages/auth";
@@ -78,6 +80,8 @@ async function render() {
   applyTheme();
   applyFontSize(loadFontSize(localStorage), document.documentElement);
   applyReadWidth(loadReadWidth(localStorage), document.documentElement);
+  applyDensity(loadDensity(localStorage), document.documentElement);
+  applyCodeWrap(loadCodeWrap(localStorage), document.documentElement);
   applyA11y(loadA11y(localStorage), document.documentElement);
   const raw = (location.hash || "#/").replace(/^#/, "");
   const [full, query = ""] = raw.split("?") as [string, string?];
