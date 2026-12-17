@@ -30,6 +30,7 @@ import { markdownToDocx } from "../docx";
 import * as local from "../local-llm";
 import { extractPdfText, PDF_MAX_BYTES } from "../pdf-text";
 import { highlight, plainText, renderMarkdown, type CodeFile, type Question } from "../markdown";
+import { loadFollow, shouldFollow } from "../follow";
 import { readSse } from "../sse";
 import { alertBox, errorMessage, h, num } from "../ui";
 import { makeZip } from "../zip";
@@ -1452,7 +1453,7 @@ export async function renderChat(main: HTMLElement, me: Me) {
         else if (ev.type === "delta") {
           bm.content += ev.text;
           paintBot(el, bm, { live: true });
-          if (scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 160) scroll.scrollTop = scroll.scrollHeight;
+          if (shouldFollow(loadFollow(localStorage), scroll.scrollHeight, scroll.scrollTop, scroll.clientHeight)) scroll.scrollTop = scroll.scrollHeight;
         } else if (ev.type === "error") {
           bm.content = ev.message;
           bm.meta.error = true;

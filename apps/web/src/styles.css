@@ -15,7 +15,7 @@
   --side: #eef2f8;
   --radius: 14px;
   color-scheme: light;
-  font-family: "Vazirmatn", system-ui, sans-serif;
+  font-family: var(--font-body, "Vazirmatn", system-ui, sans-serif);
   font-feature-settings: "ss01";
 }
 html[data-theme="dark"] {
@@ -27,7 +27,7 @@ html[data-theme="dark"] {
 [hidden] { display: none !important; }
 html, body { margin: 0; background: var(--bg); color: var(--fg); }
 html { font-size: calc(16px * var(--fs, 1)); }
-body { line-height: 1.8; font-size: 1rem; }
+body { line-height: var(--lh, 1.8); font-size: 1rem; }
 a { color: var(--primary); text-decoration: none; }
 a:hover { text-decoration: underline; }
 h1 { font-size: 1.6rem; margin: 0 0 1rem; }

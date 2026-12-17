@@ -7,6 +7,9 @@ import { applyA11y, CONTRAST_LABELS, loadA11y, MOTION_LABELS } from "../a11y";
 import { applyReadWidth, loadReadWidth, READ_WIDTH_LABELS } from "../read-width";
 import { loadResumeEnabled, saveResumeEnabled } from "../last-conv";
 import { applyDensity, DENSITY_LABELS, loadDensity } from "../density";
+import { applyFont, FONT_LABELS as FACE_LABELS, loadFont } from "../font-choice";
+import { FOLLOW_LABELS, loadFollow, saveFollow } from "../follow";
+import { applyLineSpacing, LINE_SPACING_LABELS, loadLineSpacing } from "../line-height";
 import { applyCodeWrap, CODE_WRAP_LABELS, loadCodeWrap } from "../code-wrap";
 import { CATEGORY_LABELS, clearLocalData, summarizeLocalData, type Category } from "../local-data";
 import { loadSendKey, saveSendKey, SEND_KEY_LABELS } from "../send-key";
@@ -112,6 +115,36 @@ export async function renderSettings(main: HTMLElement, me: Me) {
     };
     densityRow.append(b);
   }
+  const curLh = loadLineSpacing(localStorage);
+  const lhRow = h("div", { class: "row", role: "group", "aria-label": "فاصلهٔ خطوط" });
+  for (const [v, label] of LINE_SPACING_LABELS) {
+    const b = h("button", { type: "button", class: "btn", "aria-pressed": String(curLh === v) }, label);
+    b.onclick = () => {
+      applyLineSpacing(v, document.documentElement, localStorage);
+      lhRow.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    };
+    lhRow.append(b);
+  }
+  const curFont = loadFont(localStorage);
+  const fontRow = h("div", { class: "row", role: "group", "aria-label": "قلم" });
+  for (const [v, label] of FACE_LABELS) {
+    const b = h("button", { type: "button", class: "btn", "aria-pressed": String(curFont === v) }, label);
+    b.onclick = () => {
+      applyFont(v, document.documentElement, localStorage);
+      fontRow.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    };
+    fontRow.append(b);
+  }
+  const curFollow = loadFollow(localStorage);
+  const followRow = h("div", { class: "row", role: "group", "aria-label": "دنبال‌کردن پاسخ" });
+  for (const [v, label] of FOLLOW_LABELS) {
+    const b = h("button", { type: "button", class: "btn", "aria-pressed": String(curFollow === v) }, label);
+    b.onclick = () => {
+      saveFollow(v, localStorage);
+      followRow.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    };
+    followRow.append(b);
+  }
   const curWrap = loadCodeWrap(localStorage);
   const wrapRow = h("div", { class: "row", role: "group", "aria-label": "خط‌های بلند کد" });
   for (const [v, label] of CODE_WRAP_LABELS) {
@@ -160,6 +193,12 @@ export async function renderSettings(main: HTMLElement, me: Me) {
     widthRow,
     h("h3", {}, "فشردگی پیام‌ها"),
     densityRow,
+    h("h3", {}, "فاصلهٔ خطوط"),
+    lhRow,
+    h("h3", {}, "قلم"),
+    fontRow,
+    h("h3", {}, "دنبال‌کردن پاسخ در حال نوشتن"),
+    followRow,
     h("h3", {}, "خط‌های بلند در بلوک کد"),
     wrapRow,
     h("h3", {}, "شروع"),
