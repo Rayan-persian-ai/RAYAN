@@ -48,3 +48,9 @@ describe("local data", () => {
     expect(clearLocalData(failing, ["drafts"])).toBe(0);
   });
 });
+
+describe("new preference keys are listed under prefs", () => {
+  it("accent, code collapse and title notice", () => {
+    for (const k of ["rayan.accent", "rayan.codecollapse", "rayan.titlenotice"]) expect(categoryOf(k)).toBe("prefs");
+  });
+});

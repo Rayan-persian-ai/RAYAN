@@ -11,6 +11,9 @@ import { applyFont, FONT_LABELS as FACE_LABELS, loadFont } from "../font-choice"
 import { FOLLOW_LABELS, loadFollow, saveFollow } from "../follow";
 import { applyLineSpacing, LINE_SPACING_LABELS, loadLineSpacing } from "../line-height";
 import { applyCodeWrap, CODE_WRAP_LABELS, loadCodeWrap } from "../code-wrap";
+import { ACCENT_LABELS, applyAccent, loadAccent } from "../accent";
+import { COLLAPSE_LABELS, loadCollapse, saveCollapse } from "../code-collapse";
+import { loadTitleNotice, saveTitleNotice } from "../tab-title";
 import { CATEGORY_LABELS, clearLocalData, summarizeLocalData, type Category } from "../local-data";
 import { loadSendKey, saveSendKey, SEND_KEY_LABELS } from "../send-key";
 import { decodeAssistantShare, encodeAssistantShare } from "../assistants";
@@ -155,6 +158,30 @@ export async function renderSettings(main: HTMLElement, me: Me) {
     };
     wrapRow.append(b);
   }
+  const curAccent = loadAccent(localStorage);
+  const accentRow = h("div", { class: "row", role: "group", "aria-label": "رنگ تأکید" });
+  for (const [v, label] of ACCENT_LABELS) {
+    const b = h("button", { type: "button", class: "btn", "aria-pressed": String(curAccent === v) }, label);
+    b.onclick = () => {
+      applyAccent(v, document.documentElement, localStorage);
+      accentRow.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    };
+    accentRow.append(b);
+  }
+  const curCollapse = loadCollapse(localStorage);
+  const collapseRow = h("div", { class: "row", role: "group", "aria-label": "کوتاه‌کردن کدهای بلند" });
+  for (const [v, label] of COLLAPSE_LABELS) {
+    const b = h("button", { type: "button", class: "btn", "aria-pressed": String(curCollapse === v) }, label);
+    b.onclick = () => {
+      saveCollapse(v, localStorage);
+      collapseRow.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    };
+    collapseRow.append(b);
+  }
+  const noticeBox = h("input", { type: "checkbox", id: "title-notice" }) as HTMLInputElement;
+  noticeBox.checked = loadTitleNotice(localStorage);
+  noticeBox.onchange = () => saveTitleNotice(noticeBox.checked, localStorage);
+  const noticeRow = h("label", { class: "row", for: "title-notice" }, noticeBox, h("span", {}, "وقتی پاسخ در تب پس‌زمینه آماده شد، در عنوان تب نشان بده"));
   const resumeBox = h("input", { type: "checkbox", id: "resume-last" }) as HTMLInputElement;
   resumeBox.checked = loadResumeEnabled(localStorage);
   resumeBox.onchange = () => saveResumeEnabled(localStorage, resumeBox.checked);
@@ -201,6 +228,12 @@ export async function renderSettings(main: HTMLElement, me: Me) {
     followRow,
     h("h3", {}, "خط‌های بلند در بلوک کد"),
     wrapRow,
+    h("h3", {}, "کوتاه‌کردن کدهای بلند"),
+    collapseRow,
+    h("h3", {}, "رنگ تأکید"),
+    accentRow,
+    h("h3", {}, "اعلان پاسخ"),
+    noticeRow,
     h("h3", {}, "شروع"),
     resumeRow,
     h("h3", {}, "دسترس‌پذیری"),

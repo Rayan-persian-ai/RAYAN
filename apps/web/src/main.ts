@@ -8,6 +8,7 @@ import { applyReadWidth, loadReadWidth } from "./read-width";
 import { applyDensity, loadDensity } from "./density";
 import { applyFont, loadFont } from "./font-choice";
 import { applyLineSpacing, loadLineSpacing } from "./line-height";
+import { applyAccent, loadAccent } from "./accent";
 import { applyCodeWrap, loadCodeWrap } from "./code-wrap";
 import { applyA11y, loadA11y } from "./a11y";
 import { renderAdmin } from "./pages/admin";
@@ -86,6 +87,7 @@ async function render() {
   applyLineSpacing(loadLineSpacing(localStorage), document.documentElement);
   applyFont(loadFont(localStorage), document.documentElement);
   applyCodeWrap(loadCodeWrap(localStorage), document.documentElement);
+  applyAccent(loadAccent(localStorage), document.documentElement);
   applyA11y(loadA11y(localStorage), document.documentElement);
   const raw = (location.hash || "#/").replace(/^#/, "");
   const [full, query = ""] = raw.split("?") as [string, string?];

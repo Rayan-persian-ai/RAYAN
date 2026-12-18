@@ -23,6 +23,8 @@ import { rememberConv, resumeTarget } from "../last-conv";
 import { statsLabel, threadStats } from "../thread-stats";
 import { loadSendKey, shouldSend } from "../send-key";
 import { branchInfo, mergeAtts, stepBranch } from "../branches";
+import { collapsedLines, lineCount, loadCollapse } from "../code-collapse";
+import { loadTitleNotice, noticeTitle, stripNotice } from "../tab-title";
 import { stepVersion, versionInfo } from "../versions";
 import type { Me } from "../api";
 import { api, ApiError, apiStream } from "../api";
@@ -116,6 +118,7 @@ const SHORTCUTS: [string, string][] = [
 const SpeechRec: any = (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition;
 const safeName = (s: string) => (s || "rayan-chat").replace(/[\\/:*?"<>|\n\r]+/g, " ").trim().slice(0, 60) || "rayan-chat";
 
+let titleWatch = false;
 export function saveBlob(name: string, data: BlobPart, type: string) {
   const a = h("a", { href: URL.createObjectURL(new Blob([data], { type })), download: name });
   document.body.append(a);
@@ -1053,7 +1056,21 @@ export async function renderChat(main: HTMLElement, me: Me) {
         btn("⬇ دانلود", () => saveBlob(f.name, f.code, f.ext === "html" ? "text/html" : "text/plain;charset=utf-8"));
         if (f.ext === "html" || f.ext === "svg") btn("▶ پیش‌نمایش", () => openPreview(f));
       }
-      slot.replaceWith(h("div", { class: "code-block" }, bar, pre));
+      const block = h("div", { class: "code-block" }, bar, pre);
+      const lim = f.ext === "docx" || f.ext === "pdf" ? null : collapsedLines(f.code, loadCollapse(localStorage));
+      if (lim !== null) {
+        const total = lineCount(f.code);
+        block.classList.add("collapsed");
+        block.style.setProperty("--collapsed-lines", String(lim));
+        const more = h("button", { type: "button", class: "btn btn-ghost btn-small", "aria-expanded": "false" }, `نمایش همه (${num(total)} خط)`);
+        more.onclick = () => {
+          const open = block.classList.toggle("collapsed") === false;
+          more.setAttribute("aria-expanded", String(open));
+          more.textContent = open ? "کوتاه‌کردن" : `نمایش همه (${num(total)} خط)`;
+        };
+        bar.append(more);
+      }
+      slot.replaceWith(block);
     });
   }
 
@@ -1410,7 +1427,18 @@ export async function renderChat(main: HTMLElement, me: Me) {
 
   async function finish(bm: Msg, el: HTMLElement, edited = false) {
     setBusy(false);
+    const stopped = !!abort?.signal.aborted;
     abort = null;
+    // answer finished while this tab is in the background: say so in the tab title until the user is back
+    if (!stopped && !bm.meta?.error) {
+      document.title = noticeTitle(document.title, { enabled: loadTitleNotice(localStorage), hidden: document.hidden, finished: true });
+      if (!titleWatch) {
+        titleWatch = true;
+        document.addEventListener("visibilitychange", () => {
+          if (!document.hidden) document.title = stripNotice(document.title);
+        });
+      }
+    }
     if (!bm.content) bm.content = "…";
     // reload from the server so ids (feedback / edit) are real; after an edit also on errors (the old branch is kept server-side)
     if (currentId && (!bm.meta?.error || edited) && bm.meta?.engine !== "local-unsaved") {
