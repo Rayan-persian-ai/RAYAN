@@ -93,4 +93,5 @@ Object.assign(STATUS_FA, {
   paused: "متوقف",
   guarded: "نیازمند تأیید کاربر",
   restricted: "فقط با تأیید مالک",
+  needs_gmail: "نیازمند اتصال Gmail",
 });
